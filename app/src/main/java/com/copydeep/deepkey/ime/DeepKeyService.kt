@@ -52,6 +52,8 @@ private const val UNDO_CONTEXT = 8
 // adb 注入节奏：模拟人手按键间隔，并给候选查询留出结算时间
 private const val KEY_INTERVAL_MS = 60L
 private const val SETTLE_MS = 150L
+/** 注入时若需要切布局（26 键 ↔ T9），等视图重建与引擎换 schema 的时间。 */
+private const val MODE_SWITCH_SETTLE_MS = 600L
 
 class DeepKeyService : InputMethodService(), KeyboardView.Listener {
 
@@ -239,17 +241,30 @@ class DeepKeyService : InputMethodService(), KeyboardView.Listener {
                     "eligible=${chineseEligible()} session=${inputSession != null} " +
                     "shown=$keyboardShown gen=${editorInfo?.inputType}",
             )
-            // 注入前把布局切到请求对应的那一套，否则 T9 token 会被当成标点
+            // 注入前把「中文布局设置」切到请求对应那套：T9 是设置项 chinese_layout 决定的，
+            // 只改 InputModeStore 会被 resolveInputMode 立刻拉回 QWERTY。
+            // 这是 debug 包才有的副作用，正式包没有注入入口。
+            val wantLayout = if (request.t9) {
+                com.copydeep.deepkey.keyboard.style.ChineseLayout.T9
+            } else {
+                com.copydeep.deepkey.keyboard.style.ChineseLayout.QWERTY
+            }
+            val settingsStore = KeyboardSettingsStore(this)
+            val layoutChanged = settingsStore.load().chineseLayout != wantLayout
+            if (layoutChanged) {
+                settingsStore.saveChineseLayout(wantLayout)
+            }
             val wantMode = if (request.t9) InputMode.CHINESE_T9 else InputMode.CHINESE_PINYIN
-            if (inputMode != wantMode) {
+            val modeChanged = inputMode != wantMode
+            if (modeChanged) {
                 InputModeStore(this).save(wantMode)
                 modeManager.syncFromStore(persistResolved = false, refreshView = true)
             }
             // 上一条若没选候选（拼音打错、没候选），先清掉，避免两条串在一起
             inputSession?.resetChinese()
             // 按接近人手的节奏错峰注入：同一帧内连打会把候选查询挤掉，
-            // 日志里就会得到 candCount=0 的假数据。
-            var delay = 0L
+            // 日志里就会得到 candCount=0 的假数据。切布局要先等视图与引擎就位。
+            var delay = if (layoutChanged || modeChanged) MODE_SWITCH_SETTLE_MS else 0L
             for (ch in text) {
                 handler.postDelayed({
                     if (destroyed) return@postDelayed
