@@ -220,23 +220,29 @@ class DeepKeyService : InputMethodService(), KeyboardView.Listener {
     }
 
     /**
-     * Debug 包专用：把 adb 广播来的拼音喂进真实的输入链路。
+     * Debug 包专用：把 adb 广播来的输入喂进真实的输入链路。
      *
-     * 与点击键盘等价——逐字母 [ChineseInputController.inputChar]，再按 [selectIndex]
-     * 选候选（-1 表示空格选首选）。走同一条链路意味着候选、学习、埋点全部照常发生。
+     * 与点击键盘等价——26 键逐字母 [ChineseInputController.inputChar]，T9 逐位
+     * [ChineseInputController.inputT9Token]，可选先锁音节 [ChineseInputController.selectPinyin]，
+     * 最后按 [DebugInjection.Request.selectIndex] 选候选（-1 表示空格选首选）。
+     * 走同一条链路意味着候选、学习、埋点全部照常发生。
      */
-    private fun debugInject(pinyin: String, selectIndex: Int): Boolean {
-        if (pinyin.isEmpty()) return false
+    private fun debugInject(request: DebugInjection.Request): Boolean {
+        val text = request.text
+        if (text.isEmpty()) return false
         handler.post {
             if (destroyed) return@post
             Log.i(
                 "DeepKeyDebug",
-                "inject start p=$pinyin sel=$selectIndex chinese=${inputMode.isChinese} " +
+                "inject start p=$text sel=${request.selectIndex} t9=${request.t9} " +
+                    "lock=${request.lockIndex} chinese=${inputMode.isChinese} " +
                     "eligible=${chineseEligible()} session=${inputSession != null} " +
                     "shown=$keyboardShown gen=${editorInfo?.inputType}",
             )
-            if (!inputMode.isChinese) {
-                InputModeStore(this).save(InputMode.CHINESE_PINYIN)
+            // 注入前把布局切到请求对应的那一套，否则 T9 token 会被当成标点
+            val wantMode = if (request.t9) InputMode.CHINESE_T9 else InputMode.CHINESE_PINYIN
+            if (inputMode != wantMode) {
+                InputModeStore(this).save(wantMode)
                 modeManager.syncFromStore(persistResolved = false, refreshView = true)
             }
             // 上一条若没选候选（拼音打错、没候选），先清掉，避免两条串在一起
@@ -244,22 +250,29 @@ class DeepKeyService : InputMethodService(), KeyboardView.Listener {
             // 按接近人手的节奏错峰注入：同一帧内连打会把候选查询挤掉，
             // 日志里就会得到 candCount=0 的假数据。
             var delay = 0L
-            for (ch in pinyin) {
+            for (ch in text) {
                 handler.postDelayed({
-                    if (!destroyed) chineseInput.inputChar(ch.toString())
+                    if (destroyed) return@postDelayed
+                    if (request.t9) chineseInput.inputT9Token(ch) else chineseInput.inputChar(ch.toString())
                 }, delay)
                 delay += KEY_INTERVAL_MS
             }
+            if (request.lockIndex >= 0) {
+                handler.postDelayed({
+                    if (!destroyed) chineseInput.selectPinyin(request.lockIndex)
+                }, delay)
+                delay += SETTLE_MS
+            }
             handler.postDelayed({
                 if (destroyed) return@postDelayed
-                val ok = if (selectIndex >= 0) {
-                    chineseInput.selectCandidate(selectIndex)
+                val ok = if (request.selectIndex >= 0) {
+                    chineseInput.selectCandidate(request.selectIndex)
                 } else {
                     chineseInput.space()
                 }
                 Log.i(
                     "DeepKeyDebug",
-                    "inject commit p=$pinyin sel=$selectIndex ok=$ok " +
+                    "inject commit p=$text sel=${request.selectIndex} ok=$ok " +
                         "composing=${inputSession?.chineseComposing}",
                 )
             }, delay + SETTLE_MS)

@@ -11,11 +11,23 @@ package com.copydeep.deepkey.ime
  */
 object DebugInjection {
 
-    @Volatile
-    private var sink: ((pinyin: String, selectIndex: Int) -> Boolean)? = null
+    /** 一次注入请求。 */
+    data class Request(
+        /** 26 键：拼音字母串；T9：数字 token 串（2–9 与 `'`）。 */
+        val text: String,
+        /** 候选下标；-1 表示按空格选首选。 */
+        val selectIndex: Int,
+        /** true 走 T9 token 通道（[ChineseInputController.inputT9Token]）。 */
+        val t9: Boolean,
+        /** ≥0 时在选候选前先锁第一个音节的第 N 个拼音选项（T9「选拼音」）。 */
+        val lockIndex: Int,
+    )
 
-    fun attach(sink: (pinyin: String, selectIndex: Int) -> Boolean) {
-        this.sink = sink
+    @Volatile
+    private var sink: ((Request) -> Boolean)? = null
+
+    fun attach(handler: (Request) -> Boolean) {
+        this.sink = handler
     }
 
     fun detach() {
@@ -23,6 +35,5 @@ object DebugInjection {
     }
 
     /** @return true 表示注入请求已被输入法接收（入队到主线程）。 */
-    fun submit(pinyin: String, selectIndex: Int): Boolean =
-        sink?.invoke(pinyin, selectIndex) ?: false
+    fun submit(request: Request): Boolean = sink?.invoke(request) ?: false
 }
