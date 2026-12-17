@@ -36,6 +36,12 @@ class ChineseInputController(
     private var lastComposingText: String? = null
     private var configurationChangeInProgress = false
 
+    /**
+     * 前缀上屏（T9 锁音节最常见）累计的片段：只用于后续拼成完整词，
+     * **绝不**单独进学习层。上限 [MAX_PARTIAL_CHARS] 字，超出丢弃以防串词。
+     */
+    private var pendingPartial: String = ""
+
     private val clearConfigurationChange = Runnable {
         configurationChangeInProgress = false
     }
@@ -142,6 +148,7 @@ class ChineseInputController(
         // the composition; resetting the engine drops its unused candidates.
         onComposingSpanEnded()
         lastComposingText = null
+        pendingPartial = ""
         editor.finishComposing()
         session.resetChinese()
         clearPending()
@@ -166,7 +173,8 @@ class ChineseInputController(
             }
             lastComposingText = state!!.text
             remember(state)
-            notifyCommitted(selection.committed, trailingComposing = state.text)
+            // 前缀上屏不是词边界：只累计，等剩余部分选完再学整词。
+            notifyPartial(selection.committed)
         } else {
             if (selection.committed.isNotEmpty()) {
                 editor.commit(selection.committed)
@@ -237,12 +245,25 @@ class ChineseInputController(
     }
 
     private fun notifyCommitted(committed: String, trailingComposing: String = "") {
-        if (!isLearningAllowed()) return
+        if (!isLearningAllowed()) {
+            pendingPartial = ""
+            return
+        }
+        // 把之前的前缀片段拼回整词再学，避免 T9 锁音节产生 1 字碎片。
+        val merged = pendingPartial + committed
+        pendingPartial = ""
+        if (merged.isEmpty()) return
         val after = textBeforeCursor(
-            committed.length + trailingComposing.length + ChinesePredictor.CONTEXT_CHARS,
+            merged.length + trailingComposing.length + ChinesePredictor.CONTEXT_CHARS,
         )
-        val before = extractContextBeforeCommit(after, committed, trailingComposing) ?: return
-        onWordCommitted(committed, before)
+        val before = extractContextBeforeCommit(after, merged, trailingComposing) ?: return
+        onWordCommitted(merged, before)
+    }
+
+    /** 前缀上屏：只累计片段，不产生学习事件。 */
+    private fun notifyPartial(committed: String) {
+        if (!isLearningAllowed() || committed.isEmpty()) return
+        pendingPartial = (pendingPartial + committed).take(MAX_PARTIAL_CHARS)
     }
 
     fun onStartInputView(fieldKey: EditorFieldKey, restarting: Boolean = false) {
@@ -257,6 +278,7 @@ class ChineseInputController(
         if (!preserve) {
             session?.resetChinese()
             lastComposingText = null
+            pendingPartial = ""
             clearPending()
         }
         currentFieldKey = fieldKey
@@ -283,6 +305,7 @@ class ChineseInputController(
         if (configurationChangeInProgress) return
         onComposingSpanEnded()
         lastComposingText = null
+        pendingPartial = ""
         editor.finishComposing()
         sessionProvider()?.resetChinese()
         if (isChineseMode()) showCandidates(emptyList())
@@ -330,12 +353,14 @@ class ChineseInputController(
         handler.removeCallbacks(clearConfigurationChange)
         sessionProvider()?.resetChinese()
         lastComposingText = null
+        pendingPartial = ""
         clearPending()
     }
 
     fun onDestroy() {
         handler.removeCallbacks(clearConfigurationChange)
         handler.removeCallbacks(clearPendingComposition)
+        pendingPartial = ""
         clearPending()
     }
 
@@ -343,6 +368,7 @@ class ChineseInputController(
         if (state == null || state.text.isEmpty()) {
             onComposingSpanEnded()
             lastComposingText = null
+            pendingPartial = ""
             editor.clearComposing()
             clearPending()
         } else {
@@ -424,6 +450,8 @@ class ChineseInputController(
     }
 
     internal companion object {
+        /** 前缀片段上限：超过 4 字说明不是"锁一个音节"，丢弃以免串词。 */
+        private const val MAX_PARTIAL_CHARS = 4
         fun extractContextBeforeCommit(
             after: CharSequence?,
             committed: String,

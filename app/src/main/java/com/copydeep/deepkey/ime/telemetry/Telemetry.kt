@@ -34,15 +34,24 @@ object Telemetry {
     private val dateFormat = DateTimeFormatter.ofPattern("yyyyMMdd")
 
     private const val COMMIT_HEADER =
-        "# ts\tsession\tapp\tfield\tmode\tcomposing\tcandCount\tcands\tselIndex\tcommitted\tprefixFlag\tfromPrediction"
+        "# v2 ts\tsession\tapp\tfield\tlayout\tcomposing\tcandCount\tcands\tselIndex\tcommitted" +
+            "\tprefixFlag\tfromPrediction\tkeystrokes\tcandTotal\teffort"
     private const val UNDO_HEADER = "# ts\tsession\tdeleted\tkind"
+    private const val PINYIN_HEADER = "# ts\tsession\traw\tlockedIndex\tlockedSyllable\tfromCycle"
+
+    /** 这些 kind 删的是输入缓冲而不是文本，允许 deleted 为空。 */
+    private val BUFFER_UNDO_KINDS = setOf("composing", "syllable_unlock")
 
     @Volatile private var dir: File? = null
     @Volatile private var appProvider: () -> String = { "" }
     @Volatile private var fieldProvider: () -> String = { "" }
-    @Volatile private var modeProvider: () -> String = { "" }
+    @Volatile private var layoutProvider: () -> String = { "" }
     @Volatile private var learningAllowed: () -> Boolean = { false }
     @Volatile private var sessionId: String = "s0"
+
+    /** 距上次上屏的按键数、T9 选音节/循环次数；都在主线程累加，上屏时取走并清零。 */
+    private var keystrokesSinceCommit = 0
+    private var syllableEffortSinceCommit = 0
 
     /** 一次上屏事件的原始上下文，由 ChineseInputController 采集。 */
     data class CommitEvent(
@@ -58,13 +67,13 @@ object Telemetry {
         dir: File,
         appProvider: () -> String,
         fieldProvider: () -> String,
-        modeProvider: () -> String,
+        layoutProvider: () -> String,
         learningAllowed: () -> Boolean,
     ) {
         this.dir = dir.also { if (!it.exists()) it.mkdirs() }
         this.appProvider = appProvider
         this.fieldProvider = fieldProvider
-        this.modeProvider = modeProvider
+        this.layoutProvider = layoutProvider
         this.learningAllowed = learningAllowed
         prune()
     }
@@ -72,18 +81,34 @@ object Telemetry {
     /** 每次输入会话开始调用，便于离线按会话切分（与输入法自身会话无关，仅作分组用）。 */
     fun startSession() {
         sessionId = java.lang.Long.toHexString(System.currentTimeMillis())
+        keystrokesSinceCommit = 0
+        syllableEffortSinceCommit = 0
+    }
+
+    /** 一次按键（字母、数字、退格、候选点击、功能键都算）。 */
+    fun noteKeystroke(count: Int = 1) {
+        if (count > 0) keystrokesSinceCommit += count
+    }
+
+    /** T9 选音节 / 循环拼音：同为"多一步决策"，单独计。 */
+    fun noteSyllableEffort() {
+        syllableEffortSinceCommit += 1
     }
 
     fun recordCommit(event: CommitEvent) {
         if (!learningAllowed()) return
         val target = dir ?: return
         val cands = event.candidates.take(MAX_CANDS)
+        val keys = keystrokesSinceCommit
+        val effort = syllableEffortSinceCommit
+        keystrokesSinceCommit = 0
+        syllableEffortSinceCommit = 0
         val line = buildString {
             append(System.currentTimeMillis())
             append('\t').append(sessionId)
             append('\t').append(clean(appProvider()))
             append('\t').append(clean(fieldProvider()))
-            append('\t').append(clean(modeProvider()))
+            append('\t').append(clean(layoutProvider()))
             append('\t').append(clean(event.composing))
             append('\t').append(cands.size)
             append('\t').append(cands.joinToString(CAND_SEP.toString()) { clean(it) })
@@ -91,6 +116,9 @@ object Telemetry {
             append('\t').append(clean(event.committed))
             append('\t').append(if (event.prefixCommit) 1 else 0)
             append('\t').append(if (event.fromPrediction) 1 else 0)
+            append('\t').append(keys)
+            append('\t').append(event.candidates.size)
+            append('\t').append(effort)
         }
         append(File(target, "commit-${today()}.tsv"), COMMIT_HEADER, line)
     }
@@ -99,7 +127,7 @@ object Telemetry {
         if (!learningAllowed()) return
         val target = dir ?: return
         val cleaned = clean(deleted)
-        if (cleaned.isEmpty()) return
+        if (cleaned.isEmpty() && kind !in BUFFER_UNDO_KINDS) return
         val line = buildString {
             append(System.currentTimeMillis())
             append('\t').append(sessionId)
@@ -107,6 +135,21 @@ object Telemetry {
             append('\t').append(clean(kind))
         }
         append(File(target, "undo-${today()}.tsv"), UNDO_HEADER, line)
+    }
+
+    /** T9 专属：锁音节 / 循环「选拼音」的每一次动作。 */
+    fun recordPinyinPick(raw: String, lockedIndex: Int, lockedSyllable: String, fromCycle: Boolean) {
+        if (!learningAllowed()) return
+        val target = dir ?: return
+        val line = buildString {
+            append(System.currentTimeMillis())
+            append('\t').append(sessionId)
+            append('\t').append(clean(raw))
+            append('\t').append(lockedIndex)
+            append('\t').append(clean(lockedSyllable))
+            append('\t').append(if (fromCycle) 1 else 0)
+        }
+        append(File(target, "pinyin-${today()}.tsv"), PINYIN_HEADER, line)
     }
 
     /** 丢弃全部埋点日志（用户清除个人数据时调用）。 */

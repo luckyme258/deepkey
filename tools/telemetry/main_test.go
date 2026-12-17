@@ -60,13 +60,13 @@ func TestSelRankOrder(t *testing.T) {
 
 func TestComputeBasics(t *testing.T) {
 	commits := []commit{
-		{Ts: 1, Session: "s1", App: "a", Mode: "chinese_pinyin", Composing: "ni", CandCount: 5,
+		{Ts: 1, Session: "s1", App: "a", Layout: "pinyin", Composing: "ni", CandCount: 5,
 			Cands: []string{"你", "尼"}, SelIndex: 0, Committed: "你", Cjk: 1},
-		{Ts: 2, Session: "s1", App: "a", Mode: "chinese_pinyin", Composing: "hao", CandCount: 5,
+		{Ts: 2, Session: "s1", App: "a", Layout: "pinyin", Composing: "hao", CandCount: 5,
 			Cands: []string{"好"}, SelIndex: 1, Committed: "好", Cjk: 1},
-		{Ts: 3, Session: "s1", App: "a", Mode: "chinese_pinyin", Composing: "shi", CandCount: 3,
+		{Ts: 3, Session: "s1", App: "a", Layout: "pinyin", Composing: "shi", CandCount: 3,
 			Cands: []string{"是"}, SelIndex: 0, Committed: "世界", Cjk: 2},
-		{Ts: 4, Session: "s2", App: "b", Mode: "english", Composing: "hi", CandCount: 0,
+		{Ts: 4, Session: "s2", App: "b", Layout: "english", Composing: "hi", CandCount: 0,
 			SelIndex: 0, Committed: "hi", Cjk: 0},
 	}
 	lex := &lexicon{vocab: map[string]struct{}{"你": {}, "好": {}, "世界": {}}, pairs: map[string]struct{}{"你" + candSep + "好": {}}}
@@ -104,17 +104,19 @@ func TestComputeBasics(t *testing.T) {
 func TestRunEndToEnd(t *testing.T) {
 	dir := t.TempDir()
 
+	// v2 表头：ts session app field layout composing candCount cands selIndex committed prefixFlag fromPrediction keystrokes candTotal effort
 	commitTSV := strings.Join([]string{
-		"# header comment",
-		"1766000000000\ts1\tcom.tencent.mm\ttext\tchinese_pinyin\tni\t8\t你\x1f尼\x1f呢\t0\t你\t0\t0",
-		"1766000001000\ts1\tcom.tencent.mm\ttext\tchinese_pinyin\thao\t8\t好\x1f号\t1\t好\t0\t0",
-		"1766000002000\ts1\tcom.tencent.mm\ttext\tchinese_pinyin\tma\t5\t吗\x1f妈\t2\t妈\t1\t1",
+		"# v2 ts session app field layout composing candCount cands selIndex committed prefixFlag fromPrediction keystrokes candTotal effort",
+		"1766000000000\ts1\tcom.tencent.mm\ttext\tpinyin\tni\t8\t你\x1f尼\x1f呢\t0\t你\t0\t0\t2\t8\t0",
+		"1766000001000\ts1\tcom.tencent.mm\ttext\tpinyin\thao\t8\t好\x1f号\t1\t好\t0\t0\t3\t8\t0",
+		"1766000002000\ts1\tcom.tencent.mm\ttext\tpinyin\tma\t5\t吗\x1f妈\t2\t妈\t1\t1\t2\t40\t0",
+		"1766000003000\ts1\tcom.tencent.mm\ttext\tt9\t426\t5\t好\x1f号\t0\t好\t0\t0\t4\t30\t1",
 		"",
 	}, "\n")
 	if err := os.WriteFile(filepath.Join(dir, "commit-20261217.tsv"), []byte(commitTSV), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	undoTSV := "1766000002500\ts1\t妈\tbackspace\n"
+	undoTSV := "1766000002500\ts1\t妈\tbackspace\n1766000003500\ts1\t\tcomposing\n"
 	if err := os.WriteFile(filepath.Join(dir, "undo-20261217.tsv"), []byte(undoTSV), 0o644); err != nil {
 		t.Fatal(err)
 	}
@@ -130,12 +132,65 @@ func TestRunEndToEnd(t *testing.T) {
 		"H1 上屏粒度",
 		"H3 候选与重排空间",
 		"H2 / H4 词表一致性",
-		"删除事件数 | 1",
-		"上屏总数：3",
+		"按布局对比（26 键 / T9）",
+		"| 改掉已上屏文本的删除 | 1 |",
+		"| 缓冲内回退（未上屏） | 1 |",
+		"上屏总数：4",
 	} {
 		if !strings.Contains(report, want) {
 			t.Errorf("report 缺少 %q\n---\n%s", want, report)
 		}
+	}
+}
+
+// v1 老日志只有 "chinese_pinyin" 这种模式名，必须落进 legacy 桶，
+// 绝不能和 v2 的 pinyin/t9 混在一起算首选率。
+func TestV1LogsFallIntoTenantLegacy(t *testing.T) {
+	dir := t.TempDir()
+	v1 := "1766000000000\ts1\tcom.tencent.mm\ttext\tchinese_pinyin\tni\t8\t你\t0\t你\t0\t0\n"
+	if err := os.WriteFile(filepath.Join(dir, "commit-20261216.tsv"), []byte(v1), 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	commits, err := readCommits(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(commits) != 1 {
+		t.Fatalf("commits = %d, want 1", len(commits))
+	}
+	if commits[0].Layout != "legacy" {
+		t.Errorf("Layout = %q, want legacy", commits[0].Layout)
+	}
+	if commits[0].CandTotal != commits[0].CandCount {
+		t.Errorf("v1 无 candTotal 列时应回退到 candCount：%d vs %d", commits[0].CandTotal, commits[0].CandCount)
+	}
+	if commits[0].Keystrokes != 0 || commits[0].Effort != 0 {
+		t.Errorf("v1 应为零值：keys=%d effort=%d", commits[0].Keystrokes, commits[0].Effort)
+	}
+}
+
+func TestLayoutStatsSplit(t *testing.T) {
+	commits := []commit{
+		{Layout: "pinyin", SelIndex: 0, CandCount: 8, CandTotal: 40, Cjk: 2, Keystrokes: 5},
+		{Layout: "pinyin", SelIndex: 3, CandCount: 8, CandTotal: 40, Cjk: 1, Keystrokes: 7},
+		{Layout: "t9", SelIndex: 0, CandCount: 0, CandTotal: 0, Cjk: 2, Keystrokes: 2},
+	}
+	rows := layoutStats(commits)
+	if len(rows) != 2 {
+		t.Fatalf("rows = %d, want 2", len(rows))
+	}
+	if rows[0].Layout != "pinyin" || rows[1].Layout != "t9" {
+		t.Fatalf("顺序应为 pinyin 在前：%v", rows)
+	}
+	if rows[0].Top1 != 1 || rows[0].Total != 2 {
+		t.Errorf("pinyin 首选率基数错：%+v", rows[0])
+	}
+	if rows[0].AvgKeys != 6 || rows[0].AvgCands != 40 {
+		t.Errorf("pinyin 均值错：keys=%v cands=%v", rows[0].AvgKeys, rows[0].AvgCands)
+	}
+	if rows[1].NoCand != 1 {
+		t.Errorf("t9 候选为空计数错：%+v", rows[1])
 	}
 }
 

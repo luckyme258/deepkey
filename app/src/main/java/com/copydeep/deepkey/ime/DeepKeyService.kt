@@ -205,7 +205,13 @@ class DeepKeyService : InputMethodService(), KeyboardView.Listener {
             dir = java.io.File(getExternalFilesDir(null) ?: filesDir, "telemetry"),
             appProvider = { editorInfo?.packageName.orEmpty() },
             fieldProvider = { TelemetryFieldClass.of(editorInfo) },
-            modeProvider = { if (inputMode.isChinese) "chinese" else "english" },
+            layoutProvider = {
+                when {
+                    inputMode.isT9 -> "t9"
+                    inputMode.isChinese -> "pinyin"
+                    else -> "english"
+                }
+            },
             learningAllowed = ::allowsPersonalizedLearning,
         )
 
@@ -664,6 +670,7 @@ class DeepKeyService : InputMethodService(), KeyboardView.Listener {
 
     override fun onChar(text: String, tapHint: PinyinTapHint?) {
         finishTransientInput()
+        Telemetry.noteKeystroke()
         if (chineseInput.inputChar(text, tapHint)) {
             suggestions.refresh()
             return
@@ -675,6 +682,7 @@ class DeepKeyService : InputMethodService(), KeyboardView.Listener {
 
     override fun onT9Token(token: Char) {
         finishTransientInput()
+        Telemetry.noteKeystroke()
         if (chineseInput.inputT9Token(token)) {
             suggestions.refresh()
         }
@@ -682,6 +690,7 @@ class DeepKeyService : InputMethodService(), KeyboardView.Listener {
 
     override fun onT9PunctuationTap(keyId: String) {
         val set = T9PunctSet.forKeyId(keyId) ?: return
+        Telemetry.noteKeystroke()
         val wasChineseComposing = chineseInput.isComposing
         finishTransientInput(
             confirmT9Punct = false,
@@ -715,14 +724,34 @@ class DeepKeyService : InputMethodService(), KeyboardView.Listener {
 
     override fun onChinesePinyinSelected(index: Int) {
         if (!inputMode.isT9) return
+        Telemetry.noteKeystroke()
+        Telemetry.noteSyllableEffort()
         if (chineseInput.selectPinyin(index)) {
+            inputSession?.chineseComposing?.let { state ->
+                Telemetry.recordPinyinPick(
+                    raw = state.rawBuffer,
+                    lockedIndex = state.selectedPinyinIndex,
+                    lockedSyllable = state.lockedPinyin.orEmpty(),
+                    fromCycle = false,
+                )
+            }
             suggestions.refresh(refreshAutoCaps = false)
         }
     }
 
     override fun onChinesePinyinCycle() {
         if (!inputMode.isT9) return
+        Telemetry.noteKeystroke()
+        Telemetry.noteSyllableEffort()
         if (chineseInput.cyclePinyin()) {
+            inputSession?.chineseComposing?.let { state ->
+                Telemetry.recordPinyinPick(
+                    raw = state.rawBuffer,
+                    lockedIndex = state.selectedPinyinIndex,
+                    lockedSyllable = state.lockedPinyin.orEmpty(),
+                    fromCycle = true,
+                )
+            }
             suggestions.refresh(refreshAutoCaps = false)
         }
     }
@@ -744,11 +773,25 @@ class DeepKeyService : InputMethodService(), KeyboardView.Listener {
 
     override fun onDelete(isRepeat: Boolean): Boolean {
         keyboardView.exitKaomoji(notify = false)
+        Telemetry.noteKeystroke()
+        val lockedBefore = inputSession?.chineseComposing?.lockedPinyin
         if (t9PunctCycler.backspace()) {
+            // 删的是标点循环面板，不是编辑器文本：记 composing，别污染 cjk 密度。
+            if (!isRepeat) Telemetry.recordUndo("", "composing")
             suggestions.refresh()
             return true
         }
         if (chineseInput.delete(isRepeat = isRepeat)) {
+            // 取消 T9 音节锁 vs 普通删拼音，分开记，负反馈才有区分度。
+            if (!isRepeat) {
+                val lockedAfter = inputSession?.chineseComposing?.lockedPinyin
+                val kind = if (syllableCount(lockedAfter) < syllableCount(lockedBefore)) {
+                    "syllable_unlock"
+                } else {
+                    "composing"
+                }
+                Telemetry.recordUndo("", kind)
+            }
             suggestions.refresh()
             return true
         }
@@ -766,6 +809,12 @@ class DeepKeyService : InputMethodService(), KeyboardView.Listener {
         }
         suggestions.refresh()
         return deleted
+    }
+
+    /** T9 锁定音节数：`"mi'gao"` → 2，`"~mi"` → 1，null → 0。 */
+    private fun syllableCount(spec: String?): Int {
+        if (spec.isNullOrEmpty()) return 0
+        return spec.count { it == '\'' } + 1
     }
 
     /**
@@ -796,6 +845,7 @@ class DeepKeyService : InputMethodService(), KeyboardView.Listener {
 
     override fun onSpace() {
         finishTransientInput()
+        Telemetry.noteKeystroke()
         if (chineseInput.space()) {
             suggestions.refresh()
             return
@@ -859,6 +909,7 @@ class DeepKeyService : InputMethodService(), KeyboardView.Listener {
     }
 
     override fun onEmoji(text: String) {
+        Telemetry.noteKeystroke()
         chineseLearning.reset()
         if (allowsPersonalizedLearning()) {
             emojiHistory.record(text)
@@ -876,6 +927,7 @@ class DeepKeyService : InputMethodService(), KeyboardView.Listener {
     }
 
     override fun onClipboardEntry(text: String) {
+        Telemetry.noteKeystroke()
         chineseLearning.reset()
         clipboard.consumePendingCapsuleIfMatches(text)
         // The page stays open so several records can be inserted in a row.
@@ -934,6 +986,7 @@ class DeepKeyService : InputMethodService(), KeyboardView.Listener {
     }
 
     override fun onKaomojiSelected(text: String) {
+        Telemetry.noteKeystroke()
         chineseLearning.reset()
         if (allowsPersonalizedLearning() && ::kaomojiHistory.isInitialized) {
             kaomojiHistory.record(text)
@@ -976,6 +1029,7 @@ class DeepKeyService : InputMethodService(), KeyboardView.Listener {
         // Clear editor-observed composing flag before prefix commit so any
         // transient candidatesStart = -1 callback on non-batching editors
         // cannot wipe the remaining composition.
+        Telemetry.noteKeystroke()
         composingSpan.reset()
         if (!chineseInput.selectCandidate(index)) return
         suggestions.refresh()
@@ -983,6 +1037,7 @@ class DeepKeyService : InputMethodService(), KeyboardView.Listener {
 
     override fun onChinesePredictionSelected(text: String) {
         if (!inputMode.isChinese) return
+        Telemetry.noteKeystroke()
         finishTransientInput()
         val learningAllowed = allowsPersonalizedLearning()
         val before = if (learningAllowed) {

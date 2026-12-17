@@ -34,7 +34,7 @@ type commit struct {
 	Session    string
 	App        string
 	FieldClass string
-	Mode       string
+	Layout     string // pinyin / t9 / english；v1 老日志是 chinese，归入 legacy
 	Composing  string
 	CandCount  int
 	Cands      []string
@@ -42,6 +42,9 @@ type commit struct {
 	Committed  string
 	PrefixFlag int
 	FromPred   int
+	Keystrokes int
+	CandTotal  int
+	Effort     int
 	Cjk        int
 }
 
@@ -113,7 +116,7 @@ func readCommits(dir string) ([]commit, error) {
 		c.Session = fields[1]
 		c.App = fields[2]
 		c.FieldClass = fields[3]
-		c.Mode = fields[4]
+		c.Layout = normalizeLayout(fields[4])
 		c.Composing = fields[5]
 		c.CandCount = int(parseInt(fields[6]))
 		if fields[7] != "" {
@@ -123,6 +126,18 @@ func readCommits(dir string) ([]commit, error) {
 		c.Committed = fields[9]
 		c.PrefixFlag = int(parseInt(fields[10]))
 		c.FromPred = int(parseInt(fields[11]))
+		if len(fields) >= 13 {
+			c.Keystrokes = int(parseInt(fields[12]))
+		}
+		c.CandTotal = c.CandCount
+		if len(fields) >= 14 {
+			if n := int(parseInt(fields[13])); n > 0 {
+				c.CandTotal = n
+			}
+		}
+		if len(fields) >= 15 {
+			c.Effort = int(parseInt(fields[14]))
+		}
 		c.Cjk = cjkCount(c.Committed)
 		out = append(out, c)
 	})
@@ -211,6 +226,19 @@ func scanFile(path string, fn func(fields []string)) error {
 		fn(strings.Split(line, "\t"))
 	}
 	return sc.Err()
+}
+
+// normalizeLayout 把 v2 的 layout 列收敛成三类；v1 老日志只有 "chinese"（26 键 + T9 混在一起），
+// 无法切片，单独归为 legacy 桶，绝不与 pinyin/t9 合并统计。
+func normalizeLayout(raw string) string {
+	switch raw {
+	case "pinyin", "t9", "english":
+		return raw
+	case "":
+		return "unknown"
+	default:
+		return "legacy"
+	}
 }
 
 func parseInt(s string) int64 {
@@ -310,9 +338,12 @@ type stats struct {
 	pairTotal   int
 	pairHit     int
 	appTop      []kv
-	modeDist    []kv
+	layoutTop   []kv
 	undoN       int
 	undoCjk     int
+	bufferUndo  int // composing / syllable_unlock：编辑器缓冲回退，不算改动已上屏文本
+	undoByKind  map[string]int
+	layoutRows  []layoutStat
 	firstTs     int64
 	lastTs      int64
 	totalPick   int // 用于计算比例时排除 selIndex<0 的异常行
@@ -332,6 +363,7 @@ func compute(commits []commit, undos []undo, lex *lexicon) *stats {
 		lenBuckets: map[string]int{"1字": 0, "2字": 0, "3-4字": 0, "5字+": 0, "无汉字": 0},
 		lenOrder:   []string{"1字", "2字", "3-4字", "5字+", "无汉字"},
 		selHist:    map[string]int{},
+		undoByKind: map[string]int{},
 		firstTs:    commits[0].Ts,
 		lastTs:     commits[len(commits)-1].Ts,
 	}
@@ -339,7 +371,7 @@ func compute(commits []commit, undos []undo, lex *lexicon) *stats {
 	pinyinChars := 0
 	pinyinN := 0
 	apps := map[string]int{}
-	modes := map[string]int{}
+	layouts := map[string]int{}
 	sessions := map[string]struct{}{}
 
 	for _, c := range commits {
@@ -391,7 +423,7 @@ func compute(commits []commit, undos []undo, lex *lexicon) *stats {
 		if c.App != "" {
 			apps[c.App]++
 		}
-		modes[c.Mode]++
+		layouts[c.Layout]++
 
 		if c.Cjk > 0 {
 			if _, ok := lex.vocab[c.Committed]; ok {
@@ -428,12 +460,21 @@ func compute(commits []commit, undos []undo, lex *lexicon) *stats {
 	}
 
 	s.appTop = topN(apps, 10)
-	s.modeDist = topN(modes, 0)
+	s.layoutTop = topN(layouts, 0)
 
 	for _, u := range undos {
-		s.undoN++
-		s.undoCjk += u.Cjk
+		s.undoByKind[u.Kind]++
+		switch u.Kind {
+		case "composing", "syllable_unlock":
+			// 只在编辑器缓冲里退格，没有真正改掉已上屏的字，不能算负反馈
+			s.bufferUndo++
+		default:
+			s.undoN++
+			s.undoCjk += u.Cjk
+		}
 	}
+
+	s.layoutRows = layoutStats(commits)
 
 	if s.total > 0 {
 		s.oneCharRate = float64(s.lenBuckets["1字"]) / float64(s.total)
@@ -443,6 +484,73 @@ func compute(commits []commit, undos []undo, lex *lexicon) *stats {
 		s.pairCovOK = true
 	}
 	return s
+}
+
+// layoutStat 是一套布局（26 键 / T9 / 英文）的横向对比行。
+// 这是融合方案验收的核心表：同一指标必须能分布局读，否则 A0.1 不通过。
+type layoutStat struct {
+	Layout   string
+	Total    int
+	Top1     int
+	Top3     int
+	OneChar  int
+	NoCand   int
+	Keys     int
+	Effort   int
+	AvgKeys  float64
+	AvgCands float64
+}
+
+func layoutStats(commits []commit) []layoutStat {
+	byLayout := map[string]*layoutStat{}
+	for _, c := range commits {
+		row, ok := byLayout[c.Layout]
+		if !ok {
+			row = &layoutStat{Layout: c.Layout}
+			byLayout[c.Layout] = row
+		}
+		row.Total++
+		if c.SelIndex == 0 {
+			row.Top1++
+		}
+		if c.SelIndex >= 0 && c.SelIndex <= 2 {
+			row.Top3++
+		}
+		if c.Cjk == 1 {
+			row.OneChar++
+		}
+		if c.CandCount <= 0 {
+			row.NoCand++
+		}
+		row.Keys += c.Keystrokes
+		row.Effort += c.Effort
+		row.AvgCands += float64(c.CandTotal)
+	}
+
+	order := map[string]int{"pinyin": 0, "t9": 1, "english": 2, "legacy": 3, "unknown": 4}
+	out := make([]layoutStat, 0, len(byLayout))
+	for _, row := range byLayout {
+		if row.Total > 0 {
+			row.AvgKeys = float64(row.Keys) / float64(row.Total)
+			row.AvgCands = row.AvgCands / float64(row.Total)
+		}
+		out = append(out, *row)
+	}
+	sort.Slice(out, func(i, j int) bool {
+		oi, iok := order[out[i].Layout]
+		oj, jok := order[out[j].Layout]
+		if !iok {
+			oi = 90
+		}
+		if !jok {
+			oj = 90
+		}
+		if oi != oj {
+			return oi < oj
+		}
+		return out[i].Layout < out[j].Layout
+	})
+	return out
 }
 
 // topN 按次数降序；n<=0 表示全部。同次数按 key 升序，保证可复现。
@@ -520,13 +628,35 @@ func buildReport(logDir string, commits []commit, undos []undo, lex *lexicon, le
 	fmt.Fprintf(&b, "| 词对覆盖率 | %s |\n", cov)
 	fmt.Fprintf(&b, "| 上屏文本命中静态词表 | %s |\n\n", rate(s.vocabHit, s.total))
 
+	// 布局对比（融合方案的核心验收面）
+	b.WriteString("## 按布局对比（26 键 / T9）\n\n")
+	if len(s.layoutRows) == 0 {
+		b.WriteString("（没有可用数据）\n\n")
+	} else {
+		b.WriteString("| 布局 | 上屏数 | 首选率 | 前 3 命中 | 单字率 | 候选为空 | 平均按键数 | 平均候选总数 |\n")
+		b.WriteString("|---|---|---|---|---|---|---|---|\n")
+		for _, r := range s.layoutRows {
+			fmt.Fprintf(&b, "| %s | %d | %s | %s | %s | %s | %.2f | %.1f |\n",
+				r.Layout, r.Total,
+				rate(r.Top1, r.Total), rate(r.Top3, r.Total), rate(r.OneChar, r.Total),
+				rate(r.NoCand, r.Total), r.AvgKeys, r.AvgCands)
+		}
+		b.WriteString("\n")
+		if hasLayout(s, "legacy") {
+			b.WriteString("> `legacy` 是 v1 日志（当时 26 键与 T9 共用 `chinese` 标签），**不可用于对比**，只作为历史基线保留。\n\n")
+		}
+		if hasLayout(s, "english") {
+			b.WriteString("> `english` 参与按键与删除统计，但不进入中文首选率/单字率结论。\n\n")
+		}
+	}
+
 	// 场景
 	b.WriteString("## 场景分布\n\n| App | 上屏次数 |\n|---|---|\n")
 	for _, a := range s.appTop {
 		fmt.Fprintf(&b, "| %s | %d |\n", a.K, a.V)
 	}
-	b.WriteString("\n| 模式 | 上屏次数 |\n|---|---|\n")
-	for _, m := range s.modeDist {
+	b.WriteString("\n| 布局 | 上屏次数 |\n|---|---|\n")
+	for _, m := range s.layoutTop {
 		fmt.Fprintf(&b, "| %s | %d |\n", m.K, m.V)
 	}
 	b.WriteString("\n")
@@ -537,9 +667,12 @@ func buildReport(logDir string, commits []commit, undos []undo, lex *lexicon, le
 	if s.total > 0 {
 		perCommit = fmt.Sprintf("%.2f", float64(s.undoN)/float64(s.total))
 	}
-	fmt.Fprintf(&b, "| 删除事件数 | %d |\n", s.undoN)
+	fmt.Fprintf(&b, "| 改掉已上屏文本的删除 | %d |\n", s.undoN)
 	fmt.Fprintf(&b, "| 删掉的汉字总数 | %d |\n", s.undoCjk)
-	fmt.Fprintf(&b, "| 删除事件 / 上屏次数 | %s |\n\n", perCommit)
+	fmt.Fprintf(&b, "| 删除事件 / 上屏次数 | %s |\n", perCommit)
+	fmt.Fprintf(&b, "| 缓冲内回退（未上屏） | %d |\n", s.bufferUndo)
+	fmt.Fprintf(&b, "| └ composing 退格 | %d |\n", s.undoByKind["composing"])
+	fmt.Fprintf(&b, "| └ T9 音节解锁 | %d |\n\n", s.undoByKind["syllable_unlock"])
 
 	// 结论
 	b.WriteString("## 结论\n\n")
@@ -577,7 +710,30 @@ func verdicts(s *stats) []string {
 		pct(top1Rate), rate(s.top3, s.total), 100-100*top1Rate))
 
 	out = append(out, fmt.Sprintf("H4：上屏文本命中静态词表 %s —— 越低说明分词粒度与用户上屏习惯越不一致。", rate(s.vocabHit, s.total)))
+
+	for _, r := range s.layoutRows {
+		switch r.Layout {
+		case "pinyin", "t9":
+		default:
+			continue
+		}
+		if r.Total < 20 {
+			out = append(out, fmt.Sprintf("布局 %s：样本 %d 次，太少（<20），暂不下结论。", r.Layout, r.Total))
+			continue
+		}
+		out = append(out, fmt.Sprintf("布局 %s：上屏 %d 次，首选率 %s，前 3 %s，单字率 %s，平均按键 %.2f —— 该布局可单独验收。",
+			r.Layout, r.Total, rate(r.Top1, r.Total), rate(r.Top3, r.Total), rate(r.OneChar, r.Total), r.AvgKeys))
+	}
 	return out
+}
+
+func hasLayout(s *stats, name string) bool {
+	for _, r := range s.layoutRows {
+		if r.Layout == name {
+			return true
+		}
+	}
+	return false
 }
 
 func selRank(k string) int {
