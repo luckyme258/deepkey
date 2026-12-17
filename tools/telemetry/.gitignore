@@ -1,0 +1,5 @@
+# 本地编译产物，不入库
+telemetry
+telemetry.exe
+*.exe
+report.md
