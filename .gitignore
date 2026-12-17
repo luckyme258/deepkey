@@ -36,3 +36,5 @@ __pycache__/
 
 # Promotional video project (Remotion + footage)
 promo/
+*.p12
+*.jks
