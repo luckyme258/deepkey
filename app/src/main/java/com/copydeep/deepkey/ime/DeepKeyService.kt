@@ -268,18 +268,24 @@ class DeepKeyService : InputMethodService(), KeyboardView.Listener {
             for (ch in text) {
                 handler.postDelayed({
                     if (destroyed) return@postDelayed
+                    // 注入绕过按键层 onChar/onT9Token，这里补记，保证 keystrokes 列与真人一致
+                    Telemetry.noteKeystroke()
                     if (request.t9) chineseInput.inputT9Token(ch) else chineseInput.inputChar(ch.toString())
                 }, delay)
                 delay += KEY_INTERVAL_MS
             }
             if (request.lockIndex >= 0) {
                 handler.postDelayed({
-                    if (!destroyed) chineseInput.selectPinyin(request.lockIndex)
+                    if (!destroyed) return@postDelayed
+                    Telemetry.noteKeystroke()
+                    Telemetry.noteSyllableEffort()
+                    chineseInput.selectPinyin(request.lockIndex)
                 }, delay)
                 delay += SETTLE_MS
             }
             handler.postDelayed({
                 if (destroyed) return@postDelayed
+                Telemetry.noteKeystroke()
                 val ok = if (request.selectIndex >= 0) {
                     chineseInput.selectCandidate(request.selectIndex)
                 } else {
