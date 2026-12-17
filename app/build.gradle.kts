@@ -67,6 +67,11 @@ android {
                 val rawPath = releaseSigning.getProperty("storeFile")
                 val resolved = File(rawPath).let { if (it.isAbsolute) it else rootProject.file(rawPath) }
                 storeFile = resolved
+                storeType = if (resolved.extension.lowercase() in setOf("p12", "pfx", "pkcs12")) {
+                    "PKCS12"
+                } else {
+                    "JKS"
+                }
                 storePassword = releaseSigning.getProperty("storePassword")
                 keyAlias = releaseSigning.getProperty("keyAlias")
                 keyPassword = releaseSigning.getProperty("keyPassword")
@@ -78,6 +83,14 @@ android {
     }
 
     buildTypes {
+        debug {
+            // 开发迭代走固定签名：同一把 key 打出来的 debug 包能直接
+            // adb install -r 覆盖安装，不必先卸载丢词库。
+            // 未提供签名（例如上游 PR 的 CI）时退回默认 debug key。
+            signingConfigs.findByName("release")?.let {
+                signingConfig = it
+            }
+        }
         release {
             isMinifyEnabled = true
             isShrinkResources = true
