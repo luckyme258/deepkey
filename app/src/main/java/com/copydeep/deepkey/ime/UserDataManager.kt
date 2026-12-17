@@ -11,6 +11,7 @@ import com.copydeep.deepkey.ime.prediction.ChineseHistorySnapshot
 import com.copydeep.deepkey.ime.prediction.EnglishHistorySnapshot
 import com.copydeep.deepkey.ime.prediction.FileChineseUserHistory
 import com.copydeep.deepkey.ime.prediction.FileUserHistory
+import com.copydeep.deepkey.ime.telemetry.Telemetry
 import java.io.File
 
 /** Snapshot of all on-device user-learned and historical keyboard data. */
@@ -185,6 +186,8 @@ object UserDataManager {
     fun clearAll(context: Context, onComplete: (Boolean) -> Unit) {
         val app = context.applicationContext
         val dir = StoragePaths.chineseUserDbDir(app)
+        // 埋点日志也属于个人数据，一并清掉。
+        Telemetry.clearAll()
         val hook = liveHook
         if (hook != null) {
             hook.clearAll(dir, onComplete)

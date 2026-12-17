@@ -30,6 +30,8 @@ import com.copydeep.deepkey.ime.prediction.EnglishPredictor
 import com.copydeep.deepkey.ime.prediction.FileChineseUserHistory
 import com.copydeep.deepkey.ime.prediction.FileUserHistory
 import com.copydeep.deepkey.ime.prediction.SuggestionEligibility
+import com.copydeep.deepkey.ime.telemetry.Telemetry
+import com.copydeep.deepkey.ime.telemetry.TelemetryFieldClass
 import com.copydeep.deepkey.keyboard.InputMode
 import com.copydeep.deepkey.keyboard.KeyboardPage
 import com.copydeep.deepkey.keyboard.KeyboardUiState
@@ -43,6 +45,9 @@ import java.util.concurrent.ExecutorService
 import java.util.concurrent.LinkedBlockingQueue
 import java.util.concurrent.ThreadPoolExecutor
 import java.util.concurrent.TimeUnit
+
+/** 埋点用：退格时回读光标前文本的窗口长度。 */
+private const val UNDO_CONTEXT = 8
 
 class DeepKeyService : InputMethodService(), KeyboardView.Listener {
 
@@ -121,6 +126,7 @@ class DeepKeyService : InputMethodService(), KeyboardView.Listener {
             },
             isLearningAllowed = ::allowsPersonalizedLearning,
             onComposingSpanEnded = composingSpan::reset,
+            onCommitRecorded = Telemetry::recordCommit,
         )
         t9PunctCycler = T9PunctuationCycler(
             host = createT9PunctCyclerHost(),
@@ -189,6 +195,15 @@ class DeepKeyService : InputMethodService(), KeyboardView.Listener {
             host = createUserDataBridgeHost(),
         )
         UserDataManager.attach(userDataBridge)
+
+        // 输入行为埋点：验证 H1–H4 用，日志落在外部 files/telemetry，可 adb pull。
+        Telemetry.attach(
+            dir = java.io.File(getExternalFilesDir(null) ?: filesDir, "telemetry"),
+            appProvider = { editorInfo?.packageName.orEmpty() },
+            fieldProvider = { TelemetryFieldClass.of(editorInfo) },
+            modeProvider = { if (inputMode.isChinese) "chinese" else "english" },
+            learningAllowed = ::allowsPersonalizedLearning,
+        )
     }
 
     private fun initAsyncStoresAndLoaders() {
@@ -359,6 +374,8 @@ class DeepKeyService : InputMethodService(), KeyboardView.Listener {
     override fun onStartInput(attribute: EditorInfo?, restarting: Boolean) {
         super.onStartInput(attribute, restarting)
         editorInfo = attribute
+        // 每次进入输入框开一个新的埋点会话，离线统计按会话切分词对。
+        Telemetry.startSession()
         if (attribute != null) {
             inputController.onSelectionChanged(attribute.initialSelStart, attribute.initialSelEnd)
         } else {
@@ -516,6 +533,7 @@ class DeepKeyService : InputMethodService(), KeyboardView.Listener {
 
     override fun onDestroy() {
         destroyed = true
+        Telemetry.flush()
         if (::userDataBridge.isInitialized) UserDataManager.detach(userDataBridge)
         if (::modeManager.isInitialized) modeManager.unregister()
         if (::t9PunctCycler.isInitialized) t9PunctCycler.reset()
@@ -679,9 +697,39 @@ class DeepKeyService : InputMethodService(), KeyboardView.Listener {
             return true
         }
         chineseLearning.reset()
+        // 埋点：抓退格实际删掉的文本，作为负反馈信号；连按只在第一下采样，避免刷盘。
+        val beforeDelete = if (!isRepeat && allowsPersonalizedLearning()) {
+            currentInputConnection?.getTextBeforeCursor(UNDO_CONTEXT, 0)?.toString()
+        } else {
+            null
+        }
         val deleted = inputController.delete(editorInfo, isRepeat = isRepeat)
+        if (deleted && beforeDelete != null) {
+            val afterDelete = currentInputConnection?.getTextBeforeCursor(UNDO_CONTEXT, 0)?.toString().orEmpty()
+            recordUndoFrom(beforeDelete, afterDelete)
+        }
         suggestions.refresh()
         return deleted
+    }
+
+    /**
+     * 反推被删掉的片段：删前光标前文本 = 前缀 + 被删内容，删后 = 前缀。
+     * 选区整段删除时前缀匹配不上，退化成只记最后一个字（不影响负反馈判读）。
+     */
+    private fun recordUndoFrom(beforeDelete: String, afterDelete: String) {
+        val removed = when {
+            beforeDelete.endsWith(afterDelete) && beforeDelete.length > afterDelete.length ->
+                beforeDelete.substring(0, beforeDelete.length - afterDelete.length)
+            beforeDelete.isNotEmpty() -> beforeDelete.takeLast(1)
+            else -> return
+        }
+        if (removed.isBlank()) return
+        val kind = when {
+            removed.length > 4 -> "bulk"
+            removed.any { it in '\u3400'..'\u4DBF' || it in '\u4E00'..'\u9FFF' } -> "cjk"
+            else -> "backspace"
+        }
+        Telemetry.recordUndo(deleted = removed, kind = kind)
     }
 
     override fun onDeleteRepeatEnded() {
@@ -895,6 +943,17 @@ class DeepKeyService : InputMethodService(), KeyboardView.Listener {
             contextBeforeWord = before,
             fromPrediction = true,
             learningAllowed = learningAllowed,
+        )
+        // 联想词上屏：没有候选列表，selIndex 记 -1，便于单独统计"点联想"占比。
+        Telemetry.recordCommit(
+            Telemetry.CommitEvent(
+                composing = "",
+                candidates = emptyList(),
+                selIndex = -1,
+                committed = text,
+                prefixCommit = false,
+                fromPrediction = true,
+            ),
         )
         suggestions.refresh()
     }

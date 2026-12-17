@@ -5,6 +5,7 @@ import com.copydeep.deepkey.ime.chinese.ComposingState
 import com.copydeep.deepkey.ime.chinese.PinyinTapHint
 import com.copydeep.deepkey.ime.prediction.ChineseLearningTracker
 import com.copydeep.deepkey.ime.prediction.ChinesePredictor
+import com.copydeep.deepkey.ime.telemetry.Telemetry
 import com.copydeep.deepkey.keyboard.KeyboardView
 
 /**
@@ -26,6 +27,7 @@ class ChineseInputController(
     private val onWordCommitted: (committed: String, contextBeforeWord: CharSequence?) -> Unit = { _, _ -> },
     private val isLearningAllowed: () -> Boolean = { true },
     private val onComposingSpanEnded: () -> Unit = {},
+    private val onCommitRecorded: (Telemetry.CommitEvent) -> Unit = {},
 ) {
 
     private var currentFieldKey: EditorFieldKey? = null
@@ -149,6 +151,7 @@ class ChineseInputController(
     fun selectCandidate(index: Int): Boolean {
         if (!isChineseMode()) return false
         val session = sessionProvider() ?: return false
+        val composingBefore = session.chineseComposing
         val selection = session.selectChineseCandidate(index) ?: return false
         val state = selection.state
         val hasRemaining = state != null && state.text.isNotEmpty()
@@ -180,6 +183,13 @@ class ChineseInputController(
                 clearPending()
             }
         }
+        recordCommit(
+            composing = composingBefore,
+            selIndex = index,
+            committed = selection.committed,
+            prefixCommit = hasRemaining,
+            fromPrediction = false,
+        )
         return true
     }
 
@@ -187,14 +197,43 @@ class ChineseInputController(
     fun commitPending(): Boolean {
         if (!isChineseMode()) return false
         val session = sessionProvider() ?: return false
-        if (session.chineseComposing == null) return false
+        val composingBefore = session.chineseComposing ?: return false
         val text = session.commitChinese() ?: return false
         onComposingSpanEnded()
         lastComposingText = null
         editor.commit(text)
         clearPending()
         notifyCommitted(text)
+        // 空格上屏等价于选第 1 个候选
+        recordCommit(
+            composing = composingBefore,
+            selIndex = 0,
+            committed = text,
+            prefixCommit = false,
+            fromPrediction = false,
+        )
         return true
+    }
+
+    /** 埋点：把一次上屏的上下文交给服务层落盘（隐私判定在服务层统一做）。 */
+    private fun recordCommit(
+        composing: ComposingState?,
+        selIndex: Int,
+        committed: String,
+        prefixCommit: Boolean,
+        fromPrediction: Boolean,
+    ) {
+        if (committed.isEmpty()) return
+        onCommitRecorded(
+            Telemetry.CommitEvent(
+                composing = composing?.text.orEmpty(),
+                candidates = composing?.candidates.orEmpty(),
+                selIndex = selIndex,
+                committed = committed,
+                prefixCommit = prefixCommit,
+                fromPrediction = fromPrediction,
+            ),
+        )
     }
 
     private fun notifyCommitted(committed: String, trailingComposing: String = "") {
