@@ -1,6 +1,7 @@
 package com.copydeep.deepkey.ime.telemetry
 
 import android.text.InputType
+import android.util.Log
 import android.view.inputmethod.EditorInfo
 import java.io.File
 import java.time.LocalDate
@@ -19,6 +20,7 @@ import java.time.format.DateTimeFormatter
  */
 object Telemetry {
 
+    private const val LOG_TAG = "DeepKeyDebug"
     private const val CAND_SEP = '\u001F'
     private const val MAX_CANDS = 12
     private const val RETENTION_DAYS = 7L
@@ -128,6 +130,9 @@ object Telemetry {
                     if (isNew) append(header).append('\n')
                     append(line).append('\n')
                 })
+                Log.i(LOG_TAG, "wrote ${file.name} isNew=$isNew")
+            }.onFailure {
+                Log.w(LOG_TAG, "write failed ${file.absolutePath}: $it")
             }
         }
     }

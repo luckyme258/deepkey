@@ -7,6 +7,7 @@ import android.inputmethodservice.InputMethodService
 import android.os.Build
 import android.os.Handler
 import android.os.Looper
+import android.util.Log
 import android.view.View
 import android.view.WindowManager
 import android.view.inputmethod.EditorInfo
@@ -219,19 +220,33 @@ class DeepKeyService : InputMethodService(), KeyboardView.Listener {
         if (pinyin.isEmpty()) return false
         handler.post {
             if (destroyed) return@post
+            Log.i(
+                "DeepKeyDebug",
+                "inject start p=$pinyin sel=$selectIndex chinese=${inputMode.isChinese} " +
+                    "eligible=${chineseEligible()} session=${inputSession != null} " +
+                    "shown=$keyboardShown gen=${editorInfo?.inputType}",
+            )
             if (!inputMode.isChinese) {
                 InputModeStore(this).save(InputMode.CHINESE_PINYIN)
                 modeManager.syncFromStore(persistResolved = false, refreshView = true)
             }
             // 上一条若没选候选（拼音打错、没候选），先清掉，避免两条串在一起
             inputSession?.resetChinese()
+            var composed = 0
             for (ch in pinyin) {
-                chineseInput.inputChar(ch.toString())
+                if (chineseInput.inputChar(ch.toString())) composed++
             }
+            Log.i(
+                "DeepKeyDebug",
+                "inject typed $composed/${pinyin.length} chinese=${inputMode.isChinese} " +
+                    "composing=${inputSession?.chineseComposing}",
+            )
             if (selectIndex >= 0) {
-                chineseInput.selectCandidate(selectIndex)
+                val ok = chineseInput.selectCandidate(selectIndex)
+                Log.i("DeepKeyDebug", "inject select $selectIndex ok=$ok")
             } else {
-                chineseInput.space()
+                val ok = chineseInput.space()
+                Log.i("DeepKeyDebug", "inject space ok=$ok")
             }
         }
         return true
