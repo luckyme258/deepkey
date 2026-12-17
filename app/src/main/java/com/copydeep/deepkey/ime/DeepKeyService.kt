@@ -204,6 +204,37 @@ class DeepKeyService : InputMethodService(), KeyboardView.Listener {
             modeProvider = { if (inputMode.isChinese) "chinese" else "english" },
             learningAllowed = ::allowsPersonalizedLearning,
         )
+
+        // debug 包的 adb 注入入口；release 包没有接收器，这里只是个空挂载点。
+        DebugInjection.attach(::debugInject)
+    }
+
+    /**
+     * Debug 包专用：把 adb 广播来的拼音喂进真实的输入链路。
+     *
+     * 与点击键盘等价——逐字母 [ChineseInputController.inputChar]，再按 [selectIndex]
+     * 选候选（-1 表示空格选首选）。走同一条链路意味着候选、学习、埋点全部照常发生。
+     */
+    private fun debugInject(pinyin: String, selectIndex: Int): Boolean {
+        if (pinyin.isEmpty()) return false
+        handler.post {
+            if (destroyed) return@post
+            if (!inputMode.isChinese) {
+                InputModeStore(this).save(InputMode.CHINESE_PINYIN)
+                modeManager.syncFromStore(persistResolved = false, refreshView = true)
+            }
+            // 上一条若没选候选（拼音打错、没候选），先清掉，避免两条串在一起
+            inputSession?.resetChinese()
+            for (ch in pinyin) {
+                chineseInput.inputChar(ch.toString())
+            }
+            if (selectIndex >= 0) {
+                chineseInput.selectCandidate(selectIndex)
+            } else {
+                chineseInput.space()
+            }
+        }
+        return true
     }
 
     private fun initAsyncStoresAndLoaders() {
@@ -534,6 +565,7 @@ class DeepKeyService : InputMethodService(), KeyboardView.Listener {
     override fun onDestroy() {
         destroyed = true
         Telemetry.flush()
+        DebugInjection.detach()
         if (::userDataBridge.isInitialized) UserDataManager.detach(userDataBridge)
         if (::modeManager.isInitialized) modeManager.unregister()
         if (::t9PunctCycler.isInitialized) t9PunctCycler.reset()

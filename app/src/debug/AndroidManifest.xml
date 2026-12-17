@@ -1,0 +1,25 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+  只参与 debug 构建：给 adb 留一个可控的输入注入入口，用于埋点回归与冒烟测试。
+  release 包不含这两个组件（src/debug 源集不参与 release 编译）。
+-->
+<manifest xmlns:android="http://schemas.android.com/apk/res/android">
+
+    <application>
+        <activity
+            android:name=".debug.DebugInputActivity"
+            android:exported="true"
+            android:label="DeepKey Debug Input"
+            android:theme="@android:style/Theme.DeviceDefault.Light.NoActionBar"
+            android:windowSoftInputMode="stateAlwaysVisible|adjustResize" />
+
+        <receiver
+            android:name=".debug.DebugInputReceiver"
+            android:exported="true">
+            <intent-filter>
+                <action android:name="com.copydeep.deepkey.DEBUG_INPUT" />
+            </intent-filter>
+        </receiver>
+    </application>
+
+</manifest>
