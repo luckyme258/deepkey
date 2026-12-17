@@ -130,7 +130,6 @@ object Telemetry {
                     if (isNew) append(header).append('\n')
                     append(line).append('\n')
                 })
-                Log.i(LOG_TAG, "wrote ${file.name} isNew=$isNew")
             }.onFailure {
                 Log.w(LOG_TAG, "write failed ${file.absolutePath}: $it")
             }
