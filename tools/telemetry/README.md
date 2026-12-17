@@ -7,12 +7,14 @@
 ## 跑法
 
 ```bash
+cd tools/telemetry          # 仓库根目录没有 go.mod，必须进模块目录
+
 # 直接跑（不需要预编译）
-go run ./tools/telemetry -log ./telemetry -assets ./app/src/main/assets/prediction -out report.md
+go run . -log <日志目录> -assets ..\..\app\src\main\assets\prediction -out report.md
 
 # 或者编译成单文件二进制
-go build -o telemetry ./tools/telemetry
-./telemetry -log ./telemetry -assets ./app/src/main/assets/prediction
+go build -o telemetry.exe .
+.\telemetry.exe -log <日志目录> -assets ..\..\app\src\main\assets\prediction
 ```
 
 | 参数 | 必填 | 说明 |
@@ -20,6 +22,14 @@ go build -o telemetry ./tools/telemetry
 | `-log` | 是 | telemetry 目录，递归扫描 `commit-*.tsv` / `undo-*.tsv` |
 | `-assets` | 否 | 指向 `app/src/main/assets/prediction`，用于 H2/H4；缺省时报告标注「跳过」 |
 | `-out` | 否 | 报告写入文件；缺省打印到 stdout |
+
+## 从手机取日志
+
+```bash
+adb pull /sdcard/Android/data/com.copydeep.deepkey/files/telemetry ./telemetry
+```
+
+日志只保留最近 7 天，`PersonalDataActivity` 里"清除个人数据"会一并删掉。
 
 ## 日志格式（app 侧必须按此写）
 
