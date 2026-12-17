@@ -17,7 +17,7 @@ param(
     [string]$Corpus = (Join-Path $PSScriptRoot 'telemetry\corpus.txt'),
     [string]$DeviceTelemetry = '/sdcard/Android/data/com.copydeep.deepkey/files/telemetry',
     [string]$LogDir = (Join-Path $env:TEMP 'deepkey-telemetry'),
-    [int]$DelayMs = 400,
+    [int]$DelayMs = 750,
     [int]$Limit = 0
 )
 
@@ -58,7 +58,8 @@ Invoke-Adb @('shell', 'wm', 'dismiss-keyguard') | Out-Null
 Start-Sleep -Seconds 1
 
 Invoke-Adb @('shell', 'am', 'start', '-n', $Activity) | Out-Null
-Start-Sleep -Seconds 5
+# rime 首次加载 + 键盘挂载需要几秒，太短会导致首批注入空跑
+Start-Sleep -Seconds 7
 
 function Get-CommitLines {
     $cmd = "wc -l $DeviceTelemetry/commit-*.tsv 2>/dev/null"

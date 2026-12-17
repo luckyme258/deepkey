@@ -49,6 +49,9 @@ import java.util.concurrent.TimeUnit
 
 /** 埋点用：退格时回读光标前文本的窗口长度。 */
 private const val UNDO_CONTEXT = 8
+// adb 注入节奏：模拟人手按键间隔，并给候选查询留出结算时间
+private const val KEY_INTERVAL_MS = 60L
+private const val SETTLE_MS = 150L
 
 class DeepKeyService : InputMethodService(), KeyboardView.Listener {
 
@@ -232,22 +235,28 @@ class DeepKeyService : InputMethodService(), KeyboardView.Listener {
             }
             // 上一条若没选候选（拼音打错、没候选），先清掉，避免两条串在一起
             inputSession?.resetChinese()
-            var composed = 0
+            // 按接近人手的节奏错峰注入：同一帧内连打会把候选查询挤掉，
+            // 日志里就会得到 candCount=0 的假数据。
+            var delay = 0L
             for (ch in pinyin) {
-                if (chineseInput.inputChar(ch.toString())) composed++
+                handler.postDelayed({
+                    if (!destroyed) chineseInput.inputChar(ch.toString())
+                }, delay)
+                delay += KEY_INTERVAL_MS
             }
-            Log.i(
-                "DeepKeyDebug",
-                "inject typed $composed/${pinyin.length} chinese=${inputMode.isChinese} " +
-                    "composing=${inputSession?.chineseComposing}",
-            )
-            if (selectIndex >= 0) {
-                val ok = chineseInput.selectCandidate(selectIndex)
-                Log.i("DeepKeyDebug", "inject select $selectIndex ok=$ok")
-            } else {
-                val ok = chineseInput.space()
-                Log.i("DeepKeyDebug", "inject space ok=$ok")
-            }
+            handler.postDelayed({
+                if (destroyed) return@postDelayed
+                val ok = if (selectIndex >= 0) {
+                    chineseInput.selectCandidate(selectIndex)
+                } else {
+                    chineseInput.space()
+                }
+                Log.i(
+                    "DeepKeyDebug",
+                    "inject commit p=$pinyin sel=$selectIndex ok=$ok " +
+                        "composing=${inputSession?.chineseComposing}",
+                )
+            }, delay + SETTLE_MS)
         }
         return true
     }
