@@ -313,8 +313,9 @@ v2 日志实测（4 条，26 键 1 条 + T9 3 条）：
 - **`starters` 不是"词频表"，是"句首词表"**：`ChineseLearningTracker.onChineseCommitted` 只在 `isSentenceStartContext(contextBeforeWord)` 为真时调 `recordStarter`，其余情况只 `recordPair`。
   - 实测对照：`好`（输入框为空、句首）落了 `S 好`；`你`（跟在 `感` 后面、句中）只落了 `B 感 你`，没有 `S 你`。这不是落盘 bug。
   - **对方案的影响**：§2 的 \(P_{global}\) 若直接用 starters 当"全局词频"，会系统性偏向句首词（"今天""谢谢"被高估，"的""了"这类句中高频词被低估）。**必须补一张与位置无关的 unigram 表**（记录每次上屏的裸词计数），不能复用 starters。
-- **注入样本的 `keystrokes`/`effort` 恒 0**：注入绕过按键层，已在下一提交补记；需再跑一轮确认非 0。
+- **注入样本的 `keystrokes` 已非 0（4/3/5/8），但 `effort` 仍恒 0**：锁音节调用确实发生（`lock=0` 已进请求），但 `syllableEffortSinceCommit` 在写日志时为 0。下一步先查 `startSession()` 是否在 T9 切布局/视图重建时把计数器清零，再决定是否改用"记录到 event 里"而不是全局计数器。
 - T9 注入必须先写 `chinese_layout` 设置，否则 `resolveInputMode` 立刻把模式拉回 QWERTY（`inputT9Token` 全 false）。这条是 debug 通道特性，正式包无此入口。
+- **T9 多音节构造需实测**：`4264` 被引擎解析成单音节 `hang`（h-a-n-g），拿不到"锁一个音节 + 剩余 composing"的前缀上屏。A0.5 的"合并成词"验证需要先确认一个能稳定产出 `gan'gan` 这类多音节串的 token 组合。
 
 ### 10.4 A0 验收现状
 
@@ -324,6 +325,6 @@ v2 日志实测（4 条，26 键 1 条 + T9 3 条）：
 | A0.2 candTotal 记录截断前总量 | ✅ 实测通过 |
 | A0.3 v1 老日志不污染 v2 统计 | ✅ 单测通过 |
 | A0.4 T9 前缀上屏不产生学习事件 | ✅ 实测通过（`感` 未进 starters） |
-| A0.5 不学碎片 + 单字正常学 | ⚠️ 一半通过，单字 starter 落盘待查 |
-| A0.6 keystrokes/effort 有值 | ⚠️ 待重跑 |
+| A0.5 不学碎片 + 单字正常学 | ⚠️ 一半通过：碎片未进 starters；"合并成词"未验 |
+| A0.6 keystrokes/effort 有值 | ⚠️ keystrokes ✅（4/3/5/8）；effort ❌ 恒 0 |
 | A0.7 删除/负反馈分布局可读 | ⚠️ 需真实删字数据 |
