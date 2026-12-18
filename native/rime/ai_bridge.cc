@@ -38,6 +38,52 @@ struct Session {
 std::unordered_map<uint64_t, Session> g_sessions;
 uint64_t g_next_id = 1;
 
+// 九宫格判定：输入里只要出现 2~9 的数字，就说明这一串是 T9 按键流。
+// 为什么不是"纯数字才算"：用户锁了音节之后 rimeInput 会变成 `ni'426` 这种
+// 拼音与数字混排（T9InputBuffer.rimeInput），那仍然是九宫格输入。
+bool hasT9Digit(const std::string& s) {
+    for (char c : s) {
+        if (c >= '2' && c <= '9') return true;
+    }
+    return false;
+}
+
+// 字母 → 九宫格数字。与引擎 `dict.digitOf` 必须一致（两边各写一份，是为了
+// 不改 C ABI：ABI 每加一个导出都要同步头文件、版本号与 self-check 脚本）。
+char digitOfLetter(char c) {
+    switch (c) {
+        case 'a': case 'b': case 'c': return '2';
+        case 'd': case 'e': case 'f': return '3';
+        case 'g': case 'h': case 'i': return '4';
+        case 'j': case 'k': case 'l': return '5';
+        case 'm': case 'n': case 'o': return '6';
+        case 'p': case 'q': case 'r': case 's': return '7';
+        case 't': case 'u': case 'v': return '8';
+        case 'w': case 'x': case 'y': case 'z': return '9';
+        default: return 0;
+    }
+}
+
+// 把 T9 按键流压成纯数字串：字母按九宫格映射成数字，已有的数字原样保留，
+// 分隔符（' 与空格）丢掉。字典侧的 t9 键就是"无声节边界的纯数字串"，
+// 所以 `ni'426` 与 `64426` 会落到同一个键上。
+std::string t9DigitsOf(const std::string& s) {
+    std::string out;
+    out.reserve(s.size());
+    for (char c : s) {
+        char d = 0;
+        if (c >= '2' && c <= '9') {
+            d = c;
+        } else if (c >= 'a' && c <= 'z') {
+            d = digitOfLetter(c);
+        } else if (c >= 'A' && c <= 'Z') {
+            d = digitOfLetter(static_cast<char>(c - 'A' + 'a'));
+        }
+        if (d) out.push_back(d);
+    }
+    return out;
+}
+
 // AiCand 的布局必须与引擎一致；不一致就是内存里按错偏移读字符串，
 // 表现为"候选全是乱码"，很难查，所以在编译期钉死。
 static_assert(sizeof(AiCand) == 40, "AiCand 布局与 engine.abi.Cand 不一致");
@@ -51,8 +97,17 @@ Session* find(uint64_t id) {
 bool refresh(Session& s, size_t limit) {
     s.cands.clear();
     if (s.input.empty()) return true;
-    void* chunk = ai_ime_recall_c(g_engine, s.input.c_str(), nullptr,
-                                 limit == 0 ? 9 : static_cast<int32_t>(limit));
+    const int32_t cap = limit == 0 ? 9 : static_cast<int32_t>(limit);
+    void* chunk = nullptr;
+    if (hasT9Digit(s.input)) {
+        // 九宫格：数字按键流走数字键索引召回；comments 仍是各词真实全拼，
+        // 正好给九宫格候选栏当拼音注释用。
+        const std::string digits = t9DigitsOf(s.input);
+        if (digits.empty()) return true;
+        chunk = ai_ime_recall_t9(g_engine, digits.c_str(), nullptr, cap);
+    } else {
+        chunk = ai_ime_recall_c(g_engine, s.input.c_str(), nullptr, cap);
+    }
     if (!chunk) return false;
     const uint32_t n = ai_ime_chunk_count(chunk);
     AiCand* items = ai_ime_chunk_items(chunk);

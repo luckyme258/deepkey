@@ -81,7 +81,23 @@ int main() {
     got = type(s, "xianjiaotongdaxue");
     check(got == "西安交通大学", "xianjiaotongdaxue → 西安交通大学", "实得「" + got + "」");
 
-    std::printf("\n[2] 边界\n");
+    std::printf("\n[1b] 九宫格（T9 数字键索引）\n");
+    // 426 = hao/gao/gan/han…，好 必须首位；这是 T9 通路是否真的接上的唯一硬判据。
+    got = type(s, "426");
+    check(got == "好", "426 → 好", "实得「" + got + "」");
+    got = type(s, "64426");
+    check(got == "你好", "64426 → 你好", "实得「" + got + "」");
+    // 锁音节后的混排（`ni'426`）必须落到与纯数字同一个键上。
+    got = type(s, "ni'426");
+    check(got == "你好", "ni'426 → 你好", "实得「" + got + "」");
+    deepkey::SetInput(s, "9426");
+    deepkey::Menu t9m;
+    deepkey::GetMenu(s, 9, &t9m);
+    const bool t9_has_comment = !t9m.comments.empty() && !t9m.comments[0].empty();
+    check(t9_has_comment, "T9 候选带拼音注释",
+          t9m.comments.empty() ? "无注释" : "首条注释「" + t9m.comments[0] + "」");
+
+
     deepkey::SetInput(s, "");
     deepkey::Menu empty_menu;
     check(deepkey::GetMenu(s, 9, &empty_menu) && empty_menu.texts.empty(), "空输入 → 0 候选");

@@ -51,6 +51,13 @@ char* ai_ime_recall(void* h, const char* pinyin, const char* prev, int32_t max);
 // prev 可以是 NULL（无上文）。
 void* ai_ime_recall_c(void* h, const char* pinyin, const char* prev, int32_t max);
 
+// T9 九宫格出口：`digits` 是用户按下的数字串（'2'~'9'，中间夹的 '\''/空格忽略）。
+// 语义为「数字键前缀匹配」：字典里每个词的拼音先按音节映射成数字键（hao→426），
+// 再按前缀扫描，排序规则与全拼完全一致。返回的 chunk 结构与 ai_ime_recall_c 相同，
+// 其中 AiCand.pinyin 是该词的真实全拼，可直接当九宫格的拼音注释。
+// 复杂度与全拼召回同阶（区间二分 + 定长 top-K），不做数字→拼音路径枚举。
+void* ai_ime_recall_t9(void* h, const char* digits, const char* prev, int32_t max);
+
 // chunk 里的候选条数。
 uint32_t ai_ime_chunk_count(void* chunk);
 
