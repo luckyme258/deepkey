@@ -48,6 +48,7 @@ echo "== 编译 libdeepkey_rime.so（API $API）=="
   -L"$PREBUILT" -laiime \
   -Wl,--version-script="$ROOT/native/rime/jni.map" \
   -Wl,-soname,libdeepkey_rime.so \
+  -Wl,-z,max-page-size=16384 -Wl,-z,common-page-size=16384 \
   -Wl,--no-undefined \
   -o "$OUT/libdeepkey_rime.so"
 
@@ -76,8 +77,13 @@ if [ -x "$READELF" ]; then
     *libc++_shared*) echo "错误：libc++ 是动态链接，apk 里没有这个库" >&2; exit 1 ;;
   esac
   # 16 KB 页对齐（Android 15+ 部分设备要求）。
+  # 16 KB 页对齐：Android 15+ 部分设备与 Play 上传都要求，r27 之前默认为 4 KB。
   ALIGN=$("$READELF" -l "$OUT/libdeepkey_rime.so" | awk '/LOAD/{print $NF}' | sort -u | tr '\n' ' ')
   echo "LOAD 对齐: $ALIGN"
+  case "$ALIGN" in
+    *0x4000*) ;;
+    *) echo "警告：LOAD 对齐不是 16 KB（$ALIGN）" >&2 ;;
+  esac
 fi
 ls -l "$OUT"
 echo "== 完成 =="
