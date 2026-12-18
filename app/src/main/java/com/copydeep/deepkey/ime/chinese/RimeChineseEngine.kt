@@ -680,8 +680,14 @@ class RimeChineseEngine internal constructor(
         displayedSeq = seq
         t9PendingEcho = ""
         val next = if (isT9) {
+            val composed = t9Buffer.formatDisplayText(result.firstComment, result.firstEnd)
+            // 候选栏/组字区到底拿到什么注释，让程序自己打出来（截图在本机渲染不出来）。
+            probeLog(
+                "state t9 text=\"$composed\" cand0=${result.texts.firstOrNull()} " +
+                    "comment=\"${result.firstComment}\" end=${result.firstEnd}",
+            )
             ComposingState(
-                text = t9Buffer.formatDisplayText(result.firstComment, result.firstEnd),
+                text = composed,
                 candidates = result.texts,
                 pinyinOptions = t9Buffer.pinyinOptions,
                 selectedPinyinIndex = t9Buffer.selectedPinyinIndex,
