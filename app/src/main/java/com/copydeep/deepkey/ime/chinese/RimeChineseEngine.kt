@@ -220,7 +220,13 @@ class RimeChineseEngine internal constructor(
         if (closing.get()) return null
         deferredQueryPending = false
         if (isT9) {
-            if (!t9Buffer.append(letter)) return state
+            val appended = t9Buffer.append(letter)
+            Log.i(
+                "RimeT9Probe",
+                "input ch=$letter schema=$activeSchema isT9=$isT9 appended=$appended " +
+                    "raw=${t9Buffer.rawInput} rime=${t9Buffer.rimeInput}",
+            )
+            if (!appended) return state
             return refreshAfterEdit(EditHint.Input(letter.lowercaseChar()))
         }
         val lower = letter.lowercaseChar()
@@ -744,6 +750,12 @@ class RimeChineseEngine internal constructor(
         }
         nativeSessionQuery = query
         val raw = texts ?: emptyArray()
+        Log.i(
+            "RimeT9Probe",
+            "query t9=$t9 schema=$activeSchema q=\"$query\" cands=${raw.size} " +
+                "comments=${commentsArg?.size ?: -1} reuse=$reuseSession " +
+                "first=${raw.firstOrNull()?.let { "\"$it\"" } ?: "null"}",
+        )
         if (t9 && raw.size < nativeMenuComments.size) {
             nativeMenuComments.fill(null, raw.size, nativeMenuComments.size)
         }

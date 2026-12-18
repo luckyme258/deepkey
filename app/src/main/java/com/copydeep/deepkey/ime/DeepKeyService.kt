@@ -238,6 +238,7 @@ class DeepKeyService : InputMethodService(), KeyboardView.Listener {
                 "DeepKeyDebug",
                 "inject start p=$text sel=${request.selectIndex} t9=${request.t9} " +
                     "lock=${request.lockIndex} chinese=${inputMode.isChinese} " +
+                    "mode=$inputMode schema=${inputSession?.chineseSchema} " +
                     "eligible=${chineseEligible()} session=${inputSession != null} " +
                     "shown=$keyboardShown gen=${editorInfo?.inputType}",
             )
