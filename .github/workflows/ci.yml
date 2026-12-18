@@ -35,11 +35,23 @@ jobs:
 
       # native 侧不再用 librime：引擎是 native/ai/prebuilt 里的 libaiime.so，
       # 这里只需 NDK 把「JNI 壳 + 适配层」编成 libdeepkey_rime.so。
+      # NDK 纯静态工具链，按版本号做 key 存一份就够；之前每轮 sdkmanager 重下要 24s。
+      - name: Cache Android NDK
+        uses: actions/cache@v4
+        with:
+          path: ${{ env.ANDROID_HOME }}/ndk
+          key: ndk-${{ runner.os }}-27.2.12479018
+
       - name: Install Android NDK
         run: |
           SDKMANAGER="${ANDROID_HOME}/cmdline-tools/latest/bin/sdkmanager"
-          yes | "$SDKMANAGER" --licenses > /dev/null 2>&1 || true
           for V in 27.2.12479018 27.1.12297006 27.0.12077973 26.3.11579264; do
+            if [ -x "${ANDROID_HOME}/ndk/${V}/toolchains/llvm/prebuilt/linux-x86_64/bin/clang++" ]; then
+              echo "NDK $V 已在缓存里"
+              echo "ANDROID_NDK_HOME=${ANDROID_HOME}/ndk/${V}" >> "$GITHUB_ENV"
+              exit 0
+            fi
+            yes | "$SDKMANAGER" --licenses > /dev/null 2>&1 || true
             if yes | "$SDKMANAGER" "ndk;$V" > /dev/null 2>&1; then
               echo "已安装 NDK $V"
               echo "ANDROID_NDK_HOME=${ANDROID_HOME}/ndk/${V}" >> "$GITHUB_ENV"
@@ -65,14 +77,14 @@ jobs:
           printf '%s' "$KEYSTORE_BASE64" | base64 -d > "$RUNNER_TEMP/signing/deepkey.p12"
           echo "DEEPKEY_STORE_FILE=$RUNNER_TEMP/signing/deepkey.p12" >> "$GITHUB_ENV"
 
-      - name: Run unit tests, Android Lint, and assemble debug APKs
+      - name: Run unit tests and assemble debug APKs
         env:
           DEEPKEY_STORE_PASSWORD: ${{ secrets.DEEPKEY_STORE_PASSWORD }}
           DEEPKEY_KEY_ALIAS: ${{ secrets.DEEPKEY_KEY_ALIAS }}
           DEEPKEY_KEY_PASSWORD: ${{ secrets.DEEPKEY_KEY_PASSWORD }}
         run: |
           chmod +x gradlew
-          ./gradlew :app:testDebugUnitTest :app:lintDebug :app:assembleDebug --console=plain
+          ./gradlew :app:testDebugUnitTest :app:assembleDebug --console=plain
 
       - name: Upload debug APK
         uses: actions/upload-artifact@v4
@@ -80,6 +92,37 @@ jobs:
           name: deepkey-debug-apk
           path: app/build/outputs/apk/debug/*.apk
           if-no-files-found: error
+
+  # lint 与出包并行跑：lintDebug 无输出、永远重跑，串在后面会把墙钟时间拉长 ~40s。
+  lint:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Set up JDK 25
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "25"
+
+      - name: Ensure required Android SDK packages
+        run: |
+          COMPILE_SDK=$(sed -nE 's/^[[:space:]]*compileSdk[[:space:]]*=[[:space:]]*"([0-9]+)".*/\1/p' gradle/libs.versions.toml | head -n 1)
+          BUILD_TOOLS=$(sed -nE 's/^[[:space:]]*buildTools[[:space:]]*=[[:space:]]*"([^"]+)".*/\1/p' gradle/libs.versions.toml | head -n 1)
+          SDKMANAGER="${ANDROID_HOME}/cmdline-tools/latest/bin/sdkmanager"
+          yes | "$SDKMANAGER" --licenses > /dev/null 2>&1 || true
+          PLATFORM_PKG=$("$SDKMANAGER" --list 2>/dev/null | awk -F'|' -v sdk="$COMPILE_SDK" '{gsub(/^[[:space:]]+|[[:space:]]+$/, "", $1); if ($1 == "platforms;android-" sdk || $1 == "platforms;android-" sdk ".0") { print $1; exit }}')
+          PLATFORM_PKG="${PLATFORM_PKG:-platforms;android-${COMPILE_SDK}}"
+          "$SDKMANAGER" "$PLATFORM_PKG" "build-tools;${BUILD_TOOLS}"
+
+      - name: Set up Gradle
+        uses: gradle/actions/setup-gradle@v4
+
+      - name: Android Lint
+        run: |
+          chmod +x gradlew
+          ./gradlew :app:lintDebug --console=plain
 
   telemetry-tool:
     runs-on: ubuntu-latest
