@@ -1,109 +1,116 @@
-# DeepKey
+# DeepKey · 自研 Zig 引擎分支
 
 <p align="center">
-  <a href="docs/branding/cover-16x9.png"><img src="docs/branding/cover-16x9.png" alt="DeepKey — Android 极简离线原生输入法" width="100%"></a>
-</p>
-
-<p align="center">
-  <img src="https://img.shields.io/badge/version-v1.3.1-007AFF" alt="v1.3.1">
+  <img src="https://img.shields.io/badge/version-v1.3.1--fork-007AFF" alt="v1.3.1-fork">
   <img src="https://img.shields.io/badge/Android-9%2B-3DDC84?logo=android&logoColor=white" alt="Android 9+">
   <img src="https://img.shields.io/badge/license-GPL--3.0-blue" alt="GPL-3.0">
   <img src="https://img.shields.io/badge/offline-100%25-success" alt="100% Offline">
 </p>
 
-<p align="center">
-  <b>简体中文</b> · <a href="README_EN.md">English</a>
-</p>
+本仓库是 [CopyDeep/deepkey](https://github.com/CopyDeep/deepkey) 的 **fork**。键盘 UI、英文输入、剪贴板、设置页等界面层沿用上游；**中文输入引擎被整体替换**：
 
-面向 Android 的极简、完全离线原生输入法（IME）。以 **iOS 18 经典扁平风格** 为视觉与交互基线，纯 Kotlin + Android Views 单 `Canvas` 自绘实现，无 Compose，无任何联网权限，仅面向常规直板手机。
+- 移除 `librime` + 预编译 `rime-ice`（雾凇拼音）方案；
+- 接入自研 Zig 引擎 [`ai-input`](https://github.com/luckyme258/ai-input)，通过稳定 C ABI 调用，Android 侧只保留一层极薄 JNI 适配；
+- 目的是让「候选怎么排」从黑盒变成**可读、可测、可复现**：打分项、权重、评测集、真机探针全部在仓库里。
 
-| 项目 | 说明 |
-|---|---|
-| **当前版本** | `v1.3.1` |
-| **包名** | `com.copydeep.deepkey` |
-| **系统支持** | Android 9+（`minSdk 28` / `targetSdk 36`） |
-| **架构支持** | `arm64-v8a`（现代 64 位直板手机） |
-| **开源协议** | [GNU GPL v3.0](LICENSE) |
+上游原文档原样归档，未删除：[中文](docs/upstream-readme.zh.md) · [English](docs/upstream-readme.en.md)。
 
 ---
 
-## 界面预览
+## 与上游的差异
 
-| 深色 · English（长按重音） | 浅色 · 简体中文 |
-|---|---|
-| <img src="docs/screenshots/keyboard-dark.png" alt="深色英文键盘" width="420"> | <img src="docs/screenshots/keyboard-light.png" alt="浅色中文键盘" width="420"> |
+| 方面 | 上游 deepkey | 本分支 |
+|---|---|---|
+| 中文引擎 | librime 1.18.0 + rime-ice | 自研 Zig 引擎 `libaiime.so` |
+| 词库资源 | `shared/` 下的 rime-ice 方案、yaml、leveldb | 单个 `assets/rime/dict.bin`（6.0 MB） |
+| APK 体积 | ≈39.4 MB | ≈17.0 MB |
+| 原生依赖 | boost / yaml-cpp / leveldb / opencc | 无第三方原生库，仅 C++ 适配层 |
+| 九宫格（T9） | 走 rime 的 T9 映射 | 引擎内建数字键索引 + 贴合度打分 |
+| 排序 | rime 内部 | 可读权重表，见 [docs/engine.md](docs/engine.md) |
+| 学习 | rime userdb | append-only TSV 事件流 + 权重回放 |
+| 构建 | 本地 CMake + NDK | 本机不装 JDK/SDK/NDK，APK 一律由 CI 产出 |
 
-60 秒宣传片：[deepkey-promo-1080p60.mp4](docs/media/deepkey-promo-1080p60.mp4)（1080p60，GitHub 内可直接播放）
-
----
-
-## 核心特性
-
-### 隐私与完全离线
-- **零联网权限**：不申请 `INTERNET` 权限，全部输入引擎、词频学习与剪切板记录仅在本机运行和保存。
-- **禁止云备份与换机迁移**：全局关闭系统备份与数据迁移，密码及无痕输入框自动跳过个性化学习与敏感剪切板记录。
-- **本地数据透明可控**：「本地数据」页集中展示英/中词库、表情、颜文字与剪切板记录，支持分项清除或一键重置。
-
-### 中英文双语输入
-- **英文全键盘**：字母 / 数字 / 符号三平面；离线 QuickType 智能预测与本机学习，支持原文候选格、无撇号缩略词提示（如 `dont → don't`、`im → I'm`）、候选级单步拼写建议与自动大小写（不做未经选择的自动改写）。
-- **中文全键盘（全拼）**：内置 `librime 1.18.0` 与预编译 `rime-ice`（雾凇拼音），开箱即用免本机编译；支持平翘舌（`zh/z`、`ch/c`、`sh/s`）与部分前后鼻音（`en/eng`、`in/ing`）双向模糊音、触点感知 26 键拼音纠错（顺序打反、邻键按偏与非法连按，均支持设置内即时独立开关）、展开候选网格、前缀上屏与离线上下文联想。
-- **中文九宫格（T9）**：在「键盘布局」中与中文全键盘二选一；支持竖屏与横屏分栏布局、级联音节锁定与「选拼音」循环、四向快划与长按十字盘、常用标点连击及数字「更多」页。
-- **输入框智能适配**：自动识别密码、邮箱、地址栏、数字/电话、多行文本及终端等场景，切换合适键盘形态与 Return 动作键。
-
-### 高频手势与效率工具
-- **空格长按轨迹板**：全键盘与九宫格均支持长按空格精细移动光标，按字素簇步进不拆乱复合 Emoji，首尾边界不失焦。
-- **完整手势体系**：地球键点按切换语言、长按呼出「剪切板 / 表情 / 收起」菜单；支持 Shift 单击/大写锁定/和弦/斜滑、临时切页滑选与双指和弦、加速连删及横竖屏旋转状态保持。
-- **表情、颜文字与本地剪切板**：内置 Unicode 17.0 基础 Emoji 整页（按系统字体动态过滤）与常用颜文字条；本地剪切板支持「收藏 / 最近」双页卡片、全文查看、底栏原地确认删除以及复制后键盘顶边悬浮胶囊一键快捷粘贴（密码框自动隐藏）。
-- **独立设置中心**：支持应用界面中/英切换、键盘布局选择、声音/触感/快捷粘贴/模糊拼音/拼音纠错独立开关、横竖屏底部留白与字号实时调节，以及完整离线开源协议阅读。
+界面特性（iOS 18 观感、Canvas 自绘、零联网权限、快捷粘贴、密码框处理等）与上游一致，细节见归档的上游 README。
 
 ---
 
-## 安装与启用
+## 快速开始
 
-1. 前往 [Releases](https://github.com/CopyDeep/deepkey/releases) 下载最新安装包（`deepkey-v1.3.1-arm64-v8a-release.apk`）。
-2. 安装后打开 **DeepKey**，点击 **启用键盘** 在系统设置中勾选 DeepKey，并在输入法切换器中设为当前输入法。
-3. 可选使用 `adb` 安装（部分 ROM 如 ColorOS 需加 `--no-streaming`）：
-   ```bash
-   adb install --no-streaming -r deepkey-v1.3.1-arm64-v8a-release.apk
-   adb shell ime enable com.copydeep.deepkey/.ime.DeepKeyService
-   adb shell ime set com.copydeep.deepkey/.ime.DeepKeyService
-   ```
-
----
-
-## 从源码构建
-
-### 环境要求
-- JDK 25（字节码编译目标 Java 17），Android SDK（`compileSdk 37`，`build-tools 36.0.0`）。
-- 仓库已内置预编译的 `libdeepkey_rime.so` 与 `rime-ice-prebuilt.zip`，常规构建无需 NDK / CMake。
-
-### 构建与测试
 ```bash
-# 运行全部 JVM 单元测试
-./gradlew :app:testDebugUnitTest --console=plain
+# 1. 引擎（在 ai-input 仓库内，产物需先交叉编译）
+zig build -Dtarget=aarch64-linux-android -Drelease=true --prefix zig-out-android
+# 产出的 libaiime.so 拷到本仓库：
+#   native/ai/prebuilt/arm64-v8a/libaiime.so
+#   native/ai/prebuilt/arm64-v8a/SOURCE.txt   ← 写 ai-input 的 commit
+#   native/ai/include/ai_ime.h                ← 同步头文件
 
-# 构建 Debug APK（arm64-v8a，或用 tools/build-apk.sh 输出至 dist/）
-./gradlew :app:assembleDebug --console=plain
-tools/build-apk.sh
+# 2. 出 APK（不要在本机装 Android SDK）
+gh workflow run ci.yml --repo <owner>/deepkey --ref main
+gh run download <run-id> -n deepkey-debug-apk -D out/
+adb install -r out/app-debug.apk
 ```
 
-连接已解锁的 `arm64-v8a` 真机后可运行仪器测试（设备需保持前台）：
-```bash
-./gradlew :app:connectedDebugAndroidTest --console=plain
-```
-
-### 构建签名 Release APK
-复制 [keystore.properties.example](keystore.properties.example) 为 `keystore.properties` 并填写签名信息（或配置 `DEEPKEY_STORE_FILE`、`DEEPKEY_STORE_PASSWORD`、`DEEPKEY_KEY_ALIAS`、`DEEPKEY_KEY_PASSWORD`），然后运行：
-```bash
-tools/build-apk.sh release
-```
-
-> 可选重建：仅在升级 `librime` 或更新离线词库/图标数据时，参考 `tools/rime/`、`tools/prediction/`、`tools/emoji/`、`tools/kaomoji/` 与 `tools/icon/` 下的构建脚本。
+本机只需要：`git`、`zig`、`adb`、`gh`。Gradle/AGP/NDK 全部在 CI 里。
 
 ---
 
-## 开源许可与免责声明
+## 工程结构
 
-- 本项目源代码基于 **GNU General Public License v3.0** 开源，完整文本见 [LICENSE](LICENSE)。
-- 全部第三方开源组件、词库与数据来源的完整署名与协议见 [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md) 及应用内「关于 → 开源许可」。
-- **免责声明**：DeepKey 为独立的开源实现，与 Apple Inc. 无任何隶属、授权或背书关系。应用不包含任何 Apple 专有字体、音效、图片或代码资源；全部字体、Emoji 字形与按键音效均由设备系统提供。
+```
+app/src/main/java/com/copydeep/deepkey/
+  ime/chinese/           中文输入：RimeChineseEngine（现为 ai-input 引擎壳）、T9InputBuffer
+  ime/keyboard/          Canvas 键盘与候选栏绘制
+native/
+  rime/rime_jni.cc       JNI 入口（沿用上游文件名，不再是 librime）
+  rime/ai_bridge.cc      实现 rime_bridge.h ↔ ai_ime.h 的适配（14 个函数 + T9 召回）
+  rime/rime_bridge.h     引擎无关的桥接口
+  ai/prebuilt/arm64-v8a/ 预编译 libaiime.so + 来源标记
+  ai/include/ai_ime.h    引擎 C ABI
+app/src/main/assets/rime/dict.bin   唯一的中文词库资源
+docs/engine.md          ← 引擎接入手册（本分支新增）
+```
+
+---
+
+## 九宫格（T9）现状
+
+- 数字键索引：每个词的拼音按音节压成 `2~9` 数字串，与全拼共用同一套「区间二分 + 定长 top-K + 打分」。**不做「数字串→拼音串枚举」**，避免 9 位输入 4⁹ 条路径。
+- 打分：`base + user + learn + context + recent`，T9 额外加 `t9_fit`（候选拼音字母数与已敲键数之差），解决「3 个键却把 6 字母的词排进前排」。
+- 锁音节：级联音节锁定后重新以 `ni'426` 形式送引擎，bridge 按是否含数字分流。
+- 指标（109 条同语料，见下）：
+
+| 模式 | top-1 | MRR@10 | 空候选 | 按键/字 |
+|---|---|---|---|---|
+| 全拼 26 键 | 75.2% | 0.7889 | 11.9% | 2.98 |
+| 九宫格 | 67.0% | 0.7167 | 13.8% | 3.01 |
+
+复现命令见 [docs/engine.md](docs/engine.md#评测)；数字键的进一步排序需要词频，当前靠个人学习权重逐用户补齐。
+
+---
+
+## 数据与隐私
+
+- 不申请 `INTERNET` 权限，无任何联网代码路径。
+- 词库只有 `assets/rime/dict.bin`，首次启动复制到 `files/rime/shared/dict.bin`。
+- 学习事件写在 `files/rime/user/study-YYYYMMDD.tsv`，append-only，启动时回放成权重；格式见 [docs/engine.md](docs/engine.md#学习数据)。
+- 关闭系统备份与换机迁移，密码框、无痕输入框跳过个性化学习。
+
+---
+
+## 已知限制
+
+- **仅 `arm64-v8a`**；`minSdk 28`，`targetSdk 36`，`compileSdk 37`。
+- 词库 `base_freq` 大面积被归一化成 1.0，**同音同长候选实际靠词条下标排序**；没有可用的词频表，这是当前 T9 与全拼差距的主因。
+- 引擎的 `Menu.ends` 对每个候选都填整串长度，**分段连续选择**未实现。
+- `Deploy*/SelectSchema/SetOption` 仍是空实现返回 `true`（当前单方案，够用）。
+- 学习是事件流回放，无 leveldb、无资源版本握手；多设备同步没有实现（也刻意不做）。
+- 仓库里仍保留 `native/rime/rime_bridge.cc`（librime 版实现）作为对照，**不参与编译**。
+
+---
+
+## 许可证与归属
+
+- 本仓库整体沿用上游 **GNU GPL v3.0**（见 [LICENSE](LICENSE)）。
+- 键盘 UI、资源、品牌素材的著作权归上游作者，见 [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md)。
+- `ai-input` 引擎为独立仓库，同样以 GPL-3.0 发布。
+- 归档的上游 README 仅作历史参考，其中的 librime / rime-ice 描述**已不适用于本分支**。
