@@ -277,10 +277,13 @@ class DeepKeyService : InputMethodService(), KeyboardView.Listener {
             }
             if (request.lockIndex >= 0) {
                 handler.postDelayed({
-                    if (!destroyed) return@postDelayed
+                    // 原来写成 `if (!destroyed) return@postDelayed`，锁音节回调必然提前返回，
+                    // 于是 selectPinyin 一次都没跑到（T9-0 探针正是靠"零日志"抓到的）。
+                    if (destroyed) return@postDelayed
                     Telemetry.noteKeystroke()
                     Telemetry.noteSyllableEffort()
-                    chineseInput.selectPinyin(request.lockIndex)
+                    val locked = chineseInput.selectPinyin(request.lockIndex)
+                    Log.i("RimeT9Probe", "lock fire idx=${request.lockIndex} locked=$locked")
                 }, delay)
                 delay += SETTLE_MS
             }
