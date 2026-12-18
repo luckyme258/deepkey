@@ -80,6 +80,14 @@ class ChineseInputController(
         }
     }
 
+    /** T9-0 探针：JVM 单测里 android.util.Log 是会抛的桩，吞掉避免测试红。 */
+    private fun probe(message: String) {
+        try {
+            android.util.Log.i("RimeT9Probe", message)
+        } catch (ignored: Throwable) {
+        }
+    }
+
     /**
      * Handles a T9 composing token (`2`–`9` key tap, exact `a`–`z` flick/long-press,
      * or `'` syllable delimiter). Kept separate from [inputChar] so literal digits
@@ -94,8 +102,14 @@ class ChineseInputController(
 
     /** Toggles locking the T9 first-syllable pinyin option at [index]. */
     fun selectPinyin(index: Int): Boolean {
-        if (!isChineseMode() || !canCompose()) return false
-        val session = sessionProvider() ?: return false
+        // T9-0 探针：锁音节到底是哪一道守卫挡掉的，必须让程序自己说。
+        val chinese = isChineseMode()
+        val can = canCompose()
+        val session = sessionProvider()
+        probe("selectPinyin idx=$index chinese=$chinese canCompose=$can session=${session != null} " +
+            "composing=${session?.chineseComposing != null}")
+        if (!chinese || !can) return false
+        if (session == null) return false
         if (session.chineseComposing == null) return false
         updateComposing(session.selectChinesePinyin(index))
         return true

@@ -283,8 +283,16 @@ class RimeChineseEngine internal constructor(
 
     override fun selectPinyin(index: Int): ComposingState? {
         if (closing.get()) return null
-        if (!isT9) return state
-        if (!t9Buffer.selectPinyin(index)) return state
+        if (!isT9) {
+            probeLog("selectPinyin idx=$index ignored: not T9 (schema=$activeSchema)")
+            return state
+        }
+        val locked = t9Buffer.selectPinyin(index)
+        probeLog(
+            "selectPinyin idx=$index locked=$locked opts=${t9Buffer.pinyinOptions} " +
+                "raw=${t9Buffer.rawInput} rime=${t9Buffer.rimeInput}",
+        )
+        if (!locked) return state
         deferredQueryPending = false
         return refreshAfterEdit(EditHint.PinyinChange)
     }
