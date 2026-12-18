@@ -221,8 +221,7 @@ class RimeChineseEngine internal constructor(
         deferredQueryPending = false
         if (isT9) {
             val appended = t9Buffer.append(letter)
-            Log.i(
-                "RimeT9Probe",
+            probeLog(
                 "input ch=$letter schema=$activeSchema isT9=$isT9 appended=$appended " +
                     "raw=${t9Buffer.rawInput} rime=${t9Buffer.rimeInput}",
             )
@@ -506,6 +505,19 @@ class RimeChineseEngine internal constructor(
         clearLocalState()
     }
 
+    /**
+     * T9-0 diagnostic trail. Uses `android.util.Log` on device, but swallows the
+     * "not mocked" RuntimeException that local unit tests raise for stub Android
+     * methods, so probe logging can never break the JVM test suite.
+     */
+    private fun probeLog(message: String) {
+        try {
+            Log.i("RimeT9Probe", message)
+        } catch (ignored: Throwable) {
+            // Unit-test JVM: android.util.Log is a throwing stub.
+        }
+    }
+
     private fun currentQuery(): String =
         if (isT9) t9Buffer.rimeInput else qwertyBuffer
 
@@ -750,8 +762,7 @@ class RimeChineseEngine internal constructor(
         }
         nativeSessionQuery = query
         val raw = texts ?: emptyArray()
-        Log.i(
-            "RimeT9Probe",
+        probeLog(
             "query t9=$t9 schema=$activeSchema q=\"$query\" cands=${raw.size} " +
                 "comments=${commentsArg?.size ?: -1} reuse=$reuseSession " +
                 "first=${raw.firstOrNull()?.let { "\"$it\"" } ?: "null"}",
