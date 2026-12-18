@@ -40,7 +40,7 @@ mkdir -p "$OUT"
 
 echo "== 编译 libdeepkey_rime.so（API $API）=="
 "$CXX" -shared -fPIC -O2 -std=c++17 \
-  -fvisibility=hidden \
+  -fvisibility=hidden -static-libstdc++ \
   "$ROOT/native/rime/rime_jni.cc" \
   "$ROOT/native/rime/ai_bridge.cc" \
   -I"$ROOT/native/rime" \
@@ -66,8 +66,15 @@ if [ -x "$READELF" ]; then
     *librime*) echo "错误：仍然链着 librime" >&2; exit 1 ;;
   esac
   # 只该导出 Java_* 与 JNI_OnLoad；bridge 的 C++ 符号必须被 version script 藏起来。
-  EXPORTED=$("$READELF" --dyn-syms "$OUT/libdeepkey_rime.so" | awk '$7!="UND" && $5=="GLOBAL"{print $8}' | grep -v '^Java_' | grep -v '^JNI_OnLoad$' | tr '\n' ' ')
-  echo "额外导出（应为空或仅标准符号）: $EXPORTED"
+  # 注意：awk 里过滤，不要用 grep -v —— 一条都没匹配上时 grep 返回 1，
+  # 在 set -e 下会把整个脚本中断（第一次 CI 就栽在这）。
+  EXPORTED=$("$READELF" --dyn-syms "$OUT/libdeepkey_rime.so" \
+    | awk '$7!="UND" && $5=="GLOBAL" && $8!~/^Java_/ && $8!="JNI_OnLoad"{printf "%s ", $8}')
+  echo "额外导出（应为空或仅弱符号）: ${EXPORTED:-<无>}"
+  # libc++ 必须静态链进来：apk 的 jniLibs 里没有 libc++_shared.so。
+  case "$NEEDED" in
+    *libc++_shared*) echo "错误：libc++ 是动态链接，apk 里没有这个库" >&2; exit 1 ;;
+  esac
   # 16 KB 页对齐（Android 15+ 部分设备要求）。
   ALIGN=$("$READELF" -l "$OUT/libdeepkey_rime.so" | awk '/LOAD/{print $NF}' | sort -u | tr '\n' ' ')
   echo "LOAD 对齐: $ALIGN"
