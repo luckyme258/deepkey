@@ -258,6 +258,22 @@ internal class KeyboardStripState(
             changed = changed,
             keepPanelExpanded = keepPanel,
         )
+        // 探针：候选栏能不能翻到第 N 条，只能靠数字证明，不靠眼睛量像素。
+        // 打 mode/条数/是否可滚/可滚距离/第 0 与第 12 格的矩形，供真机用 adb 精确点击。
+        if (com.copydeep.deepkey.BuildConfig.DEBUG && changed) {
+            val m = view.metrics
+            val barH = m.suggestionBarHeightPx
+            val r0 = view.candidates.stripCellRectOrNull(0, barH)
+            val r12 = view.candidates.stripCellRectOrNull(12, barH)
+            android.util.Log.i(
+                "DeepKeyDebug",
+                "strip mode=$mode n=${list.size} scrollable=${mode.isScrollable} " +
+                    "barH=$barH vw=${view.candidates.stripViewportPx()} " +
+                    "maxScroll=${view.candidates.maxStripScrollForLog()} " +
+                    "scroll=${view.candidates.stripScrollPx} " +
+                    "c0=$r0 c12=$r12 viewH=${view.height}",
+            )
+        }
     }
 
     fun dispatchQuickTypeSuggestion(index: Int) {

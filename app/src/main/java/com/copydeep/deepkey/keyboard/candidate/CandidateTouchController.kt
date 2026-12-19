@@ -155,4 +155,21 @@ class CandidateTouchController(private val view: KeyboardView) {
         strip.stopFling()
         panel.stopFling()
     }
+
+    /** 调试探针：第 [index] 个候选格在视图坐标系里的矩形（含当前 scroll）。 */
+    internal fun stripCellRectOrNull(index: Int, barHeight: Float): android.graphics.RectF? =
+        view.candidateLayouts.stripCellRect(
+            index = index,
+            barHeight = barHeight,
+            scrollPx = stripScrollPx,
+            metrics = view.metrics,
+            stripMode = view.stripMode,
+            suggestions = view.suggestions,
+        )
+
+    internal fun stripViewportPx(): Float =
+        view.candidateLayouts.stripViewportWidth(view.metrics)
+
+    internal fun maxStripScrollForLog(): Float =
+        view.candidateLayouts.maxStripScroll(view.metrics, view.stripMode, view.suggestions)
 }
