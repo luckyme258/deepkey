@@ -235,6 +235,10 @@ internal class CollapsedStripController(
             view.dispatchStripItemSelected(mode, commitIndex, view.suggestions[commitIndex])
         }
         if (wasScrolled) {
+            android.util.Log.i(
+                "DeepKeyDebug",
+                "stripDrag end scroll=$scrollPx max=${maxScroll()} vp=${layouts.stripViewportWidth(view.metrics)}",
+            )
             fling.endDrag(
                 currentScrollPx = scrollPx,
                 velocityPxPerSec = velocity,

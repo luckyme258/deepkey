@@ -283,6 +283,11 @@ internal class KeyboardStripState(
     }
 
     fun dispatchStripItemSelected(mode: KeyboardView.StripMode, index: Int, text: String) {
+        // 探针：真手点到了第几条、什么词，用日志证明，不靠截图认字。
+        android.util.Log.i(
+            "DeepKeyDebug",
+            "stripPick mode=$mode index=$index text=$text n=${suggestions.size} scroll=${view.candidates.stripScrollPx}",
+        )
         when (mode) {
             KeyboardView.StripMode.KAOMOJI -> view.listener?.onKaomojiSelected(text)
             KeyboardView.StripMode.CHINESE_PREDICTION -> view.listener?.onChinesePredictionSelected(text)
