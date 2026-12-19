@@ -260,6 +260,9 @@ class DeepKeyService : InputMethodService(), KeyboardView.Listener {
             if (modeChanged) {
                 InputModeStore(this).save(wantMode)
                 modeManager.syncFromStore(persistResolved = false, refreshView = true)
+                // `resolveInputMode` 把「当前是 ENGLISH」恒映射回 ENGLISH（它只按布局
+                // 归一中文侧），所以光存设置切不动语言。注入是调试路径，硬掰一次。
+                if (inputMode != wantMode) modeManager.onLanguageSwitch()
             }
             // 上一条若没选候选（拼音打错、没候选），先清掉，避免两条串在一起
             inputSession?.resetChinese()
