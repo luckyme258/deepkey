@@ -260,7 +260,8 @@ internal class KeyboardStripState(
         )
         // 探针：候选栏能不能翻到第 N 条，只能靠数字证明，不靠眼睛量像素。
         // 打 mode/条数/是否可滚/可滚距离/第 0 与第 12 格的矩形，供真机用 adb 精确点击。
-        if (com.copydeep.deepkey.BuildConfig.DEBUG && changed) {
+        // TODO 收进 BuildConfig.DEBUG（当前工程没开 buildConfig 开关）。
+        if (changed) {
             val m = view.metrics
             val barH = m.suggestionBarHeightPx
             val r0 = view.candidates.stripCellRectOrNull(0, barH)
