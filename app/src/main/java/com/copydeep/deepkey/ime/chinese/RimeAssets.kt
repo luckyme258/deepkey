@@ -40,7 +40,7 @@ internal object RimeAssets {
      * Bump when `dict.bin` is repacked: the marker file name carries it, so a
      * changed value forces a re-copy and drops the previous dictionary.
      */
-    const val ASSET_VERSION = "1"
+    const val ASSET_VERSION = "2"
 
     private const val TAG = "RimeAssets"
     private const val SHARED_NAME = StoragePaths.RIME_SHARED_DIR
