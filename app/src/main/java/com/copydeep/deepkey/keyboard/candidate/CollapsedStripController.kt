@@ -63,6 +63,10 @@ internal class CollapsedStripController(
         val stripTop = view.candidateStripTopPx
         val stripHeight = view.candidateStripHeightPx
         val localY = event.getY(index) - stripTop
+        android.util.Log.i(
+            "DeepKeyDebug",
+            "stripDown x=${event.getX(index)} y=${event.getY(index)} stripTop=$stripTop h=$stripHeight localY=$localY bar=${view.suggestionBarVisible}",
+        )
         if (!view.suggestionBarVisible || localY < 0f || localY >= stripHeight) {
             return false
         }

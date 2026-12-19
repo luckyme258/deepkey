@@ -263,13 +263,16 @@ internal class KeyboardStripState(
         // TODO 收进 BuildConfig.DEBUG（当前工程没开 buildConfig 开关）。
         if (changed) {
             val m = view.metrics
-            val barH = m.suggestionBarHeightPx
+            // T9 布局的候选条不一定贴在视图顶部，真实位置只认几何层给的这两个数。
+            val barH = if (view.candidateStripHeightPx > 0f) view.candidateStripHeightPx else m.suggestionBarHeightPx
+            val top = view.candidateStripTopPx
             val r0 = view.candidates.stripCellRectOrNull(0, barH)
             val r12 = view.candidates.stripCellRectOrNull(12, barH)
             android.util.Log.i(
                 "DeepKeyDebug",
                 "strip mode=$mode n=${list.size} scrollable=${mode.isScrollable} " +
-                    "barH=$barH vw=${view.candidates.stripViewportPx()} " +
+                    "stripTop=$top barH=$barH plan=${view.planeSwitch.mode} " +
+                    "vw=${view.candidates.stripViewportPx()} " +
                     "maxScroll=${view.candidates.maxStripScrollForLog()} " +
                     "scroll=${view.candidates.stripScrollPx} " +
                     "c0=$r0 c12=$r12 viewH=${view.height}",
