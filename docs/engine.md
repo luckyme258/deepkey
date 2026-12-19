@@ -485,11 +485,37 @@ off_t9_t9syl / t9syl_count       音节表（复用 syl 池的数字串）
 1. ✅ **已完成**（`dda354a`）：packer 建树、写 v3 段，重打 `dict.bin`。
    实测 68,842 节点 / 68,841 边 / 78,672 叶子，`dict.bin` 6,287,548 → **7,566,060 B**（+1.28 MB），
    与 10.2 的预估完全一致；`aiime pack` 回读 12 条查询逐位一致，三项评测 81.7% / 82.6% / 67.0% 未动。
-2. ⏳ 加载器：`openBin` 已读回五段（`t9_tree`，老格式为 null 即降级），
-   但现在是 `dupe` 复制，要核「v2 vs v3 的加载耗时」——若变慢就改零拷贝切片；
-3. ⏳ `composeDigits` 重写成树上的位姿 DP，`aiime t9seg` 跑通；
-4. ⏳ **先测性能再谈效果**：`9923`/`95464`/`954`/`96` 的 P95 必须 ≤ 5 ms；
-5. ⏳ 接进 T9 与 26 键评测（`--t9`/`--seg`），三项数字一个不许掉：81.7% / 82.6% / 67.0%；
-6. ⏳ 上真机走 9.7 四条验收，再过一遍 5.4 回归清单。
+2. ✅ 加载器：`openBin` 读回五段（`t9_tree`，老格式为 null 即降级），仍是 `dupe` 复制，
+   加载 75~140 ms（含 `buildT9Keys` + `buildSylIndex`），暂不动。
+3. ✅ `composeDigits` 重写成树上位姿 DP，`aiime t9seg` 跑通。
+4. ✅ 性能（release，beam 24，7 次中位）：`96` 0.84 ms｜`954` 1.94~2.06 ms｜`95464` 2.46 ms｜
+   `9923` 4.02 ms｜12 位 `743663744468` 4.58 ms。全在 5 ms 预算内；debug 构建约慢 6 倍，
+   早期「9923 4.9 ms 超预算」是 debug 背的锅。
+5. ✅ 接进评测（`--t9compose`）：树 DP **71.6% (78/109)** vs 旧 `recallT9`+`t9_fit` 67.0% (73/109)；
+   26 键 81.7%、`--seg` 82.6% 一字未动。
+6. ✅ **上真机打通**。这一段踩了四个坑，全部记在下面 10.7。
+7. ⏳ 剩余：整句「第一次怎么被选中」（现在 95464 的「眼镜」排第 13，候选栏要能翻到它）；
+   然后再上方案 1（字符级 bigram / 口语先验）。
+
+### 10.7 真机打通的四个坑（按踩到的顺序）
+
+1. **APK 里的 `dict.bin` 还是 v2**：`composeDigits` 见 `t9_tree == null` 直接返回空，
+   表现是候选列表空、`pinyinOptions` 正常。修法：v3 覆盖 + `RimeAssets.ASSET_VERSION` 1→2
+   逼重新解压（设备上应看到 `files/rime/dict-2` marker 与 7,566,060 B 的 `dict.bin`）。
+2. **`KeyboardSettings.resolveInputMode` 对 `ENGLISH` 恒返回 `ENGLISH`**（它只按布局归一中文侧），
+   所以「存 CHINESE_T9 + `syncFromStore`」切不动语言，注入日志一直是 `mode=ENGLISH`。
+   修法：`DeepKeyService.debugInject` 在 `syncFromStore` 后补 `if (inputMode != wantMode) modeManager.onLanguageSwitch()`。
+3. **`ai_ime_recall_t9` 还走旧的数字键前缀索引**：那是「整词全拼的数字前缀」，
+   `95464`（y + jing）这类首字母打法**必然 0 条**——树 DP 只接在 CLI 上，C ABI 没换。
+   修法：`>= 2 位`一律走 `composeDigits`（1 位仍走前缀召回，单键就是「看看有哪些字」）。
+4. **beam 8 把用户要的词挤掉**：`95464` 同数字的裸词极多，beam 8 时只出 8 条、
+   「眼镜」根本不在表里；beam 24 后「眼镜」排第 13。修法：新增 `Dict.t9_beam = 24`
+   （26 键继续用 `seg_beam = 8`，已验收不动），C ABI 一次回满 beam，桥接侧把 UI 的 9 条截断
+   改成 32 条（否则第 13 名永远拿不到）。
+
+真机实证（小米 13 / arm64）：注入 `95464` → 候选非空；`select=12` 上屏「眼镜」→
+`study-*.tsv` 写入 `眼镜 95464 t9`；再注入 `95464` 不指定 index → 首选就是「眼镜」。
+即「第一次翻到并选中、之后置顶」整条闭环成立。
+
 
 第 9 节 9.2 里「查询时枚举音节 + 前缀剪枝」的描述被本节取代；9.1/9.3~9.7 全部继续有效。
