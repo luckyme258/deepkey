@@ -2,6 +2,19 @@
 
 本文件描述**本分支特有的部分**：中文输入引擎怎么接进来、怎么改、怎么验证。上游键盘 UI 的说明见归档文档 [upstream-readme.zh.md](upstream-readme.zh.md)。
 
+**怎么读这份文档**
+
+| 节 | 内容 | 什么时候看 |
+|---|---|---|
+| 1–3 | 调用链、C ABI、资源层 | 想知道「谁调谁」「哪个文件在哪」 |
+| 4 | 九宫格实现（枚举取舍、数字键索引、打分、锁音节） | 改 T9 召回 |
+| 5 | 评测数字、连打、个人词库、真机回归清单 | 改完打分/召回后核数字 |
+| 6 | 调试手段（CLI、探针、注入器、读界面） | 排查「为什么没上屏」 |
+| 7 | 维护流程与 CI | 出包、同步 so |
+| 8 | 待办（含已否决的方向） | 动新功能前先看 |
+| 9 | **T9 连打的设计约定**（三种打法、半音节、单调性、分段、学习、验收） | 实现 T9 连打前必读 |
+| 10 | **T9 混合打法的数据结构：音节前缀树**（体积/状态数实测、bin v3、落地顺序） | 动手写索引前必读 |
+
 ---
 
 ## 1. 调用链
@@ -52,7 +65,7 @@ JNI     app/src/main/cpp? → native/rime/rime_jni.cc        （Java_com_copydee
 
 | 文件 | 说明 |
 |---|---|
-| `assets/rime/dict.bin` | 唯一词库（6,287,548 B）。`dict.zig` 的 pack 格式，含词条、拼音键、热门表 |
+| `assets/rime/dict.bin` | 唯一词库（6,287,548 B，v1/v2）。`dict.zig` 的 pack 格式，含词条、拼音键、热门表；**v3 起追加 T9 音节前缀树三段**（见 10.4） |
 | `files/rime/shared/dict.bin` | 首次启动复制，之后只读 |
 | `files/rime/user/study-YYYYMMDD.tsv` | 学习事件，append-only |
 
@@ -103,7 +116,11 @@ score = base*base_freq
 
 ---
 
-## 5. 评测
+## 5. 评测与召回补全
+
+这一节给三样东西：离线数字（5.1）、影响数字的两处召回补全（5.2 连打、5.3 个人词库）、真机回归清单（5.4）。
+
+### 5.1 离线评测
 
 引擎自带离线评测，**同一份语料可以横向对比两种模式**：
 
@@ -127,9 +144,7 @@ aiime eval dict.bin eval/corpus-26.tsv 10 --t9
 改造前的 26 键基线是 75.2% / 0.7889 / 空候选 11.9%，涨的这一截全部来自下面的连打。
 P95 从 0.127 ms 涨到 1.919 ms：长串要跑一遍音节格 DP，P50 仍是 0.124 ms，键盘侧无感。
 
----
-
-### 5.1 连打（整句组合）
+### 5.2 连打（整句组合）
 
 `recall()` 只把整串拼音当「一个词的前缀」查，`woxiangqubeijing` 这种串在词典里没有同拼写词条，
 必然空候选（旧基线 11.9% 空候选全属此类）。连打在 `dict.zig` 里用「音节格 DP」补上：
@@ -149,7 +164,7 @@ score(词) = −idx_w·log10(1+词条下标) + base_w·log10(base+0.02) + syl_bo
 
 `segmentationsPruned == 0` 的提前返回分支也要走连打，否则长句根本到不了收尾（旧版此处直接返回）。
 
-### 5.2 个人词库进连打
+### 5.3 个人词库进连打
 
 连打默认只查 `dict.bin`，**看不见学习层**——实测把「我向去北京」手动改成「我想去北京」后重打，
 输出仍是「我向去北京」。补法是两处：
@@ -168,9 +183,7 @@ REGRESSION 命令：`aiime seg dict.bin woxiangqubeijing 3 --study=<学习目录
 
 已知天花板：`426` 前四名（好/高/号/干）全是 `base=1.0`、`fit=0` 的单字，再往上排只能靠词频，而词库里没有可用词频。这块缺口由个人学习权重逐用户补齐。
 
----
-
-### 4.5 真机回归清单（每轮必跑）
+### 5.4 真机回归清单（每轮必跑）
 
 八条，一次亮屏窗口内跑完（26 键 5 条 + 九宫格 3 条，`select=-1` 即空格选首选）：
 
@@ -199,7 +212,7 @@ REGRESSION 命令：`aiime seg dict.bin woxiangqubeijing 3 --study=<学习目录
 
 | 手段 | 用法 |
 |---|---|
-| CLI | `aiime recall dict.bin nihao` / `aiime t9 dict.bin 426 20` / `aiime eval ... [--t9]` |
+| CLI | `aiime recall dict.bin nihao`（单词召回）/ `aiime t9 dict.bin 426 20`（数字键单词）/ `aiime seg dict.bin woxiangqubeijing 3`（连打）/ `aiime t9seg …`（T9 连打，WIP）/ `aiime eval … [--t9] [--seg] [--t9w=<v>]` |
 | 探针日志 | `RimeT9Probe` tag：输入分流、查询结果、候选首条、注释、组字文本、锁音节触发 |
 | 注入器 | `am broadcast -a com.copydeep.deepkey.DEBUG_INPUT -n com.copydeep.deepkey/.debug.DebugInputReceiver --es text 64426 --ei select -1 --ez t9 true --ei lock 1` |
 | 读界面 | `uiautomator dump` 读 EditText（Canvas 自绘的候选栏读不到，只能看日志/截图） |
@@ -224,7 +237,7 @@ zig build -Dtarget=aarch64-linux-android -Drelease=true --prefix zig-out-android
 
 改壳侧（本仓库）：只动 `native/rime/ai_bridge.cc`、`rime_jni.cc` 与 Kotlin；PC 侧语义测试 `native/rime/ai_bridge_pc_test.cc` 用 `zig c++` 编译即可跑，不需要 Android 工具链。
 
-### CI 说明
+### 7.1 CI 说明
 
 - 仓库是 public，Actions 分钟数不设限。
 - **push 不会触发 workflow**（本仓库的 SSH 部署密钥推送不产生 run），必须显式 `gh workflow run ci.yml`，并以返回的 run id 为准。
@@ -250,9 +263,13 @@ zig build -Dtarget=aarch64-linux-android -Drelease=true --prefix zig-out-android
 - 探针代码（`RimeT9Probe`、`probeLog`、`lock fire`）在正式版前需要收进 `BuildConfig.DEBUG` 分支。
 - `native/rime/rime_bridge.cc`（librime 对照实现）与 `app/src/main/jniLibs/**/libdeepkey_rime.so` 的陈旧副本需要清理或明确标注。
 
-## 9. T9 连打（设计已定，待实现）
+## 9. T9 连打：设计约定（实现待做）
+
+26 键连打已经落地（见 5.2、5.3），这一节定的是 **T9 侧**的规则：T9 目前只有「单词召回」，
+没有整句组合，所以 4 条长句错例直接空候选。
 
 这一节是**约定**，写下来是为了实现时不再反复讨论。已确认的规则，实现必须逐条满足。
+数据结构在**第 10 节**（音节前缀树）；9.2 里「查询时枚举音节」的写法已被 10.3 取代，其余各条继续有效。
 
 ### 9.1 三种打法，一套算法
 
@@ -272,6 +289,9 @@ zig build -Dtarget=aarch64-linux-android -Drelease=true --prefix zig-out-android
 输入从字母变成数字，每个音节的「吃法」有 `1..len` 位（1 位 = 首字母，len 位 = 全拼）。
 
 剪枝必须靠三重，不能靠枚举字母（`9923` 光字母组合就有 144 种）：
+
+> 这一条是**旧路径**的记录：实现上先按「枚举音节 + 前缀剪枝」做过一版原型，
+> 结果是 `9923` 409 ms。现在的做法见第 10 节——不在查询时枚举，改成音节树上的 DP。
 
 1. **前缀必须存在**——走到的拼音前缀要在词典里有 `rangeOf(prefix) != 0`，否则整条路立刻死；
 2. **词必须存在**——音节串累积到某个词边界时，`rangeOf(拼音)` 必须有词条；
