@@ -19,6 +19,7 @@ extern "C" {
 // 2：新增 ai_ime_learn / learn_bigram / learn_trigram
 // 3：新增 ai_ime_study（接学习目录，重放 TSV 事件）
 // 4：新增结构体数组出口 ai_ime_recall_c / ai_ime_chunk_*（JSON 出口仍在）
+// 5：新增 ai_ime_learn_t9（九宫格整句记忆：同一串数字学一次，下次置顶）
 uint32_t ai_ime_version(void);
 
 // 一条候选。字段顺序与对齐必须与引擎侧 engine.abi.Cand 完全一致：
@@ -77,6 +78,10 @@ void ai_ime_free(char* s);
 // 学一个词：delta 为加成权重，普通上屏 1.0，手动纠正 2.0。
 // 先落盘、成功才动内存。1 = 成功。
 int32_t ai_ime_learn(void* h, const char* word, double delta);
+
+// 学一次九宫格整句：`digits` 是当时的数字串（只认 2~9），`text` 是上屏的整句。
+// 同一串数字下次再打，这句话直接置顶。1 = 成功。
+int32_t ai_ime_learn_t9(void* h, const char* digits, const char* text, double delta);
 
 // 学一次二元搭配（prev → next 连用）。1 = 成功。
 int32_t ai_ime_learn_bigram(void* h, const char* prev, const char* next);

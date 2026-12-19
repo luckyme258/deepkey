@@ -220,7 +220,14 @@ bool Select(uint64_t session, size_t index, std::string* committed) {
 
     const std::string text = s->cands[index].first;
     // 上屏即学习：先落盘，成功才动内存（引擎侧保证）。失败不影响上屏。
-    ai_ime_learn(g_engine, text.c_str(), 1.0);
+    // 九宫格要多记一层：同一串数字上屏的是哪句话。首字母打法天生歧义大，
+    // 光靠打分永远压不过四音节词条，只能靠「选过一次就记住」把它顶到前面。
+    bool learned = false;
+    if (hasT9Digit(s->input)) {
+        const std::string digits = t9DigitsOf(s->input);
+        if (!digits.empty()) learned = ai_ime_learn_t9(g_engine, digits.c_str(), text.c_str(), 1.0) != 0;
+    }
+    if (!learned) ai_ime_learn(g_engine, text.c_str(), 1.0);
 
     if (committed) *committed = text;
     s->input.clear();
@@ -239,7 +246,7 @@ void Clear(uint64_t session) {
 std::string Version() {
     const uint32_t v = ai_ime_version();
     char buf[64];
-    std::snprintf(buf, sizeof(buf), "ai-input %u.%u (abi 4)",
+    std::snprintf(buf, sizeof(buf), "ai-input %u.%u (abi 5)",
                   static_cast<unsigned>(v >> 16), static_cast<unsigned>(v & 0xFFFFu));
     return std::string(buf);
 }
