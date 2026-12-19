@@ -100,11 +100,12 @@ bool refresh(Session& s, size_t limit) {
     const int32_t cap = limit == 0 ? 9 : static_cast<int32_t>(limit);
     void* chunk = nullptr;
     if (hasT9Digit(s.input)) {
-        // 九宫格：数字按键流走数字键索引召回；comments 仍是各词真实全拼，
-        // 正好给九宫格候选栏当拼音注释用。
+        // 九宫格：数字按键流走音节树 DP 召回（同一串里可全拼可首字母、可多词）。
+        // 不按 UI 的 9 条截断 —— 用户真要打的词经常排在第 10~20 名
+        // （95464 的「眼镜」在第 13），截断就永远选不到，学习也不会发生。
         const std::string digits = t9DigitsOf(s.input);
         if (digits.empty()) return true;
-        chunk = ai_ime_recall_t9(g_engine, digits.c_str(), nullptr, cap);
+        chunk = ai_ime_recall_t9(g_engine, digits.c_str(), nullptr, 32);
     } else {
         chunk = ai_ime_recall_c(g_engine, s.input.c_str(), nullptr, cap);
     }
